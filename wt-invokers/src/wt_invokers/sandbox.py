@@ -20,7 +20,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
+import json
+import logging
 import os
+import signal
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -35,6 +39,10 @@ from .abstract import AbstractInvoker
 from .exceptions import InvocationTimeoutError
 from .mixins import PixiUnpackMixin, UploadResultsArchiveMixin
 from .utils import validate_environment_tar_digest, yaml_to_json
+
+logger = logging.getLogger(__name__)
+
+RESULT_FILENAME = "result.json"
 
 
 @dataclass
@@ -168,9 +176,14 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
         if process is None:
             raise RuntimeError("Process not started. Call run() first.")
         try:
-            return process.wait(timeout=timeout)
+            returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired as e:
             raise InvocationTimeoutError(error_msg or str(e)) from e
+        results_url = self.run_args.get("results_url")
+        # Ahead of _post_run, so a results archive carries the result too.
+        if returncode != 0 and results_url:
+            await write_failure_result_if_missing(results_url, returncode)
+        return returncode
 
     async def check_output(self, command: list[str], stdin: str | None = None) -> str:
         """Sandbox invocations do not support driver-side introspection."""
@@ -179,6 +192,121 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
             "runs inside a sandboxed container and its environment is not "
             "reachable from the driver process."
         )
+
+
+# ---------------------------------------------------------------------------
+# Failure result for a workflow that never wrote one
+# ---------------------------------------------------------------------------
+
+
+def _exit_message(returncode: int) -> str:
+    """Why the workflow process exited, phrased for whoever reads the run."""
+    if returncode >= 0:
+        return (
+            f"workflow process exited with code {returncode} "
+            f"without writing {RESULT_FILENAME}"
+        )
+    signum = -returncode
+    try:
+        name = signal.Signals(signum).name
+    except ValueError:
+        name = "an unrecognized signal"
+    message = f"workflow process was killed by {name} (signal {signum})"
+    if name == "SIGKILL":
+        message += ", most likely out of memory"
+    return message
+
+
+def _local_results_dir(results_url: str) -> Path | None:
+    """The local directory *results_url* names, or None if it is an object store."""
+    parsed = urlparse(results_url)
+    if parsed.scheme in ("", "file"):
+        return Path(url2pathname(parsed.path) if parsed.scheme else results_url)
+    return None
+
+
+async def _result_exists(results_url: str) -> bool:
+    """Whether the workflow already wrote its own result.
+
+    A failed check reads as "missing": the create-only write it gates cannot
+    clobber a real result, so guessing wrong here is cheap.
+    """
+    local = _local_results_dir(results_url)
+    if local is not None:
+        return (local / RESULT_FILENAME).is_file()  # one stat, not worth a thread
+    try:
+        import obstore  # noqa: PLC0415  # optional: only object-store URLs need it
+        import obstore.exceptions  # noqa: PLC0415
+    except ImportError:
+        return False
+    try:
+        await obstore.head_async(obstore.store.from_url(results_url), RESULT_FILENAME)
+    except (FileNotFoundError, obstore.exceptions.NotFoundError):
+        return False  # obstore raises the built-in for a missing object
+    except Exception:
+        logger.warning(
+            "Could not check for %s at %s",
+            RESULT_FILENAME,
+            results_url,
+            exc_info=True,
+        )
+        return False
+    return True
+
+
+async def _put_result(results_url: str, payload: bytes) -> None:
+    """Write *payload* as the run's result, never replacing an existing one."""
+    local = _local_results_dir(results_url)
+    if local is not None:
+        local.mkdir(parents=True, exist_ok=True)
+        (local / RESULT_FILENAME).write_bytes(payload)
+        return
+    import obstore  # noqa: PLC0415  # optional: only object-store URLs need it
+    import obstore.exceptions  # noqa: PLC0415
+
+    # Create-only: the sandbox service account may create objects beside the
+    # results but not overwrite them, and a real result must always win.
+    with contextlib.suppress(obstore.exceptions.AlreadyExistsError):
+        await obstore.put_async(
+            obstore.store.from_url(results_url),
+            RESULT_FILENAME,
+            payload,
+            mode="create",
+        )
+
+
+async def write_failure_result_if_missing(results_url: str, returncode: int) -> None:
+    """Record a workflow process that died without writing its own result.
+
+    A SIGKILLed workflow — an OOM kill, typically — never reaches the code that
+    writes ``result.json``, so whoever watches the results location sees a run
+    that merely stops, and waits out its timeout. Standing in a result here turns
+    that into a prompt failure. The caller still needs the process's exit code,
+    so nothing raised along the way may escape.
+    """
+    if await _result_exists(results_url):
+        return
+    message = _exit_message(returncode)
+    # Logged before the write, so the container log carries the reason even when
+    # the results location turns out to be unwritable. The sandbox CLI installs no
+    # handlers, so logging's lastResort handler is what puts this on stderr.
+    logger.error(
+        "%s; writing a failure %s to %s", message, RESULT_FILENAME, results_url
+    )
+    payload = json.dumps(
+        {
+            "result": None,
+            "error": message,
+            "trace": (
+                f"No traceback: the workflow process did not write {RESULT_FILENAME}, "
+                "so this result was written by the wt-invokers sandbox proxy."
+            ),
+        }
+    ).encode("utf-8")
+    try:
+        await _put_result(results_url, payload)
+    except Exception:
+        logger.exception("Failed to write %s to %s", RESULT_FILENAME, results_url)
 
 
 # ---------------------------------------------------------------------------
