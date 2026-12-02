@@ -135,6 +135,7 @@ Pydantic models representing the parsed workflow specification.
 |-------|------|-------------|
 | `id` | `str` | Unique workflow identifier |
 | `requirements` | `list[SpecRequirement \| PyPIRequirement]` | Package requirements (conda and/or PyPI) |
+| `channels` | `list[Channel] \| None` | Ordered conda channels replacing the defaults |
 | `rjsf_overrides` | `dict` | React JSON Schema Form overrides |
 | `task_instance_defaults` | `dict` | Default options applied to every task instance |
 | `workflow` | `list[TaskInstance \| TaskGroup]` | Ordered list of task instances and groups |

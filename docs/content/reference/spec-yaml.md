@@ -28,6 +28,7 @@ workflow:
 |-------|------|:--------:|-------------|
 | `id` | string | yes | Unique workflow identifier. Must be a valid Python identifier (max 64 chars). Cannot collide with Python keywords, builtins, or any task ID in the workflow. |
 | `requirements` | list | yes | Conda packages the workflow needs at runtime. See [Requirements](#requirements). |
+| `channels` | list | no | Ordered conda channels that replace the default channel list. See [Channels](#channels). |
 | `rjsf-overrides` | object | no | Overrides for React JSON Schema Form rendering. See [RJSF Overrides](#rjsf-overrides). |
 | `task-instance-defaults` | object | no | Defaults applied to every task instance. See [Task Instance Defaults](#task-instance-defaults). |
 | `workflow` | list | yes | Ordered list of [task instances](#task-instances) and [task groups](#task-groups). Must be in topological order — every dependency appears before its dependent. |
@@ -51,11 +52,11 @@ flavors — **conda** and **PyPI** — and can be mixed freely.
 
 Conda packages are resolved from conda channels during environment creation.
 
-!!! warning "Restricted conda channels"
-    The compiler only supports a fixed set of conda channels (`conda-forge`,
-    `microsoft`, the `ecoscope-workflows` prefix.dev channels, and local
-    file-based development channels). Using an unsupported channel will raise a
-    validation error.
+!!! note "Channel names"
+    A channel is either an explicit URL or one of the known shortcut names
+    (`conda-forge`, `microsoft`, `ecoscope-workflows`,
+    `ecoscope-workflows-custom`, and the local file-based development
+    channels). An unknown bare name raises a validation error.
 
 ```yaml
 requirements:
@@ -145,6 +146,49 @@ requirements:
     version: ">=2.0"
   - name: my-tasks
     path: /home/user/my-tasks
+```
+
+---
+
+## `channels`
+
+Optional. The ordered list of conda channels, highest priority first, used both
+for task discovery and in the compiled workflow's `pixi.toml`. Channels are
+solved with strict priority: if a package name exists in a channel, copies in
+lower-priority channels are ignored.
+
+When `channels` is omitted, the defaults are:
+
+1. `https://repo.prefix.dev/ecoscope-workflows/`
+2. `conda-forge`
+3. `microsoft`
+
+When present, the list **replaces** the defaults, so it can reorder or drop
+them. Two kinds of channel are always included regardless:
+
+- **Requirement channels.** A channel named by a `requirements:` entry but
+  not listed here is placed ahead of the list.
+- **Injected-dependency channels.** A channel pinned by a dependency the
+  compiler injects (see [Injected Dependencies](wt-compiler.md#injected-dependencies))
+  or by `--env-overrides`, but not listed here, is placed after the list.
+  The bundled injections pin `ecoscope-workflows`, `conda-forge` and
+  `microsoft`, so a dropped default is demoted to lowest priority in
+  `pixi.toml` rather than removed.
+
+Other channels, such as `ecoscope-workflows-custom`, are only used when a
+requirement names them or this list includes them. For example, to make a
+transitive dependency's channel available without listing the dependency:
+
+```yaml
+requirements:
+  - name: ecoscope-workflows-ext-custom
+    version: "*"
+    channel: "file:///tmp/ecoscope-workflows-custom/release/artifacts/"
+channels:
+  - https://repo.prefix.dev/ecoscope-workflows-custom/
+  - https://repo.prefix.dev/ecoscope-workflows/
+  - conda-forge
+  - microsoft
 ```
 
 ---
