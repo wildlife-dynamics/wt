@@ -62,8 +62,10 @@ def resolve_channels(
     """Build the ordered (highest priority first) channel list for a solve.
 
     The base list is ``spec_channels`` when given, else :data:`DEFAULT_CHANNELS`.
-    Channels pinned by spec requirements but absent from the base are prepended;
-    channels pinned only by injected deps are appended, so no pinned dep is stranded.
+    Channels pinned by spec requirements but absent from the base are prepended,
+    except default channels, which are appended so that dropping one from
+    ``spec_channels`` demotes it (requirements default to conda-forge). Channels
+    pinned only by injected deps are appended, so no pinned dep is stranded.
 
     Args:
         requirement_channels: Channels named by spec.yaml ``requirements:``.
@@ -79,13 +81,16 @@ def resolve_channels(
     """
     base = list(spec_channels) if spec_channels is not None else DEFAULT_CHANNELS
     base_urls = {c.base_url for c in base}
+    default_urls = {c.base_url for c in DEFAULT_CHANNELS}
     extra = [c for c in requirement_channels if c.base_url not in base_urls]
+    demoted = [c for c in extra if c.base_url in default_urls]
+    extra = [c for c in extra if c.base_url not in default_urls]
     known = [k for k in _PREPEND_ORDER if any(c.base_url == k.base_url for c in extra)]
     known_urls = {k.base_url for k in known}
     head = known + [c for c in extra if c.base_url not in known_urls]
 
     result: dict[str, Channel] = {}
-    for channel in [*head, *base, *injected_channels]:
+    for channel in [*head, *base, *demoted, *injected_channels]:
         result.setdefault(channel.base_url, channel)
     return list(result.values())
 

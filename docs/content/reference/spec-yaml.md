@@ -167,7 +167,9 @@ When present, the list **replaces** the defaults, so it can reorder or drop
 them. Two kinds of channel are always included regardless:
 
 - **Requirement channels.** A channel named by a `requirements:` entry but
-  not listed here is placed ahead of the list.
+  not listed here is placed ahead of the list, unless it is one of the
+  defaults, in which case it is placed after the list. Requirements without a
+  `channel` count as `conda-forge`.
 - **Injected-dependency channels.** A channel pinned by a dependency the
   compiler injects (see [Injected Dependencies](wt-compiler.md#injected-dependencies))
   or by `--env-overrides`, but not listed here, is placed after the list.

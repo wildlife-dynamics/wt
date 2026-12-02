@@ -202,6 +202,14 @@ class TestResolveChannels:
         result = resolve_channels([RELEASE_CHANNEL], spec_channels=[])
         assert _urls(result) == _urls([RELEASE_CHANNEL])
 
+    def test_resolve_channels_dropped_default_requirement_channel_appended(self):
+        # Requirements default to conda-forge; dropping it from channels: must demote it.
+        result = resolve_channels(
+            [CONDA_FORGE_CHANNEL, RELEASE_CHANNEL],
+            spec_channels=[RELEASE_CHANNEL, MICROSOFT_CHANNEL],
+        )
+        assert _urls(result) == _urls([RELEASE_CHANNEL, MICROSOFT_CHANNEL, CONDA_FORGE_CHANNEL])
+
     def test_resolve_channels_dedupes(self):
         custom = Channel(CUSTOM_CHANNEL_URL)
         result = resolve_channels([custom, Channel(CUSTOM_CHANNEL_URL)])
