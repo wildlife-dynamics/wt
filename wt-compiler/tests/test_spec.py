@@ -1161,6 +1161,15 @@ class TestSpecChannels:
         with pytest.raises(ValidationError):
             Spec(id="wf", requirements=[], workflow=[], channels=["not-a-channel"])
 
+    def test_requires_local_release_artifacts_from_spec_channels(self):
+        spec = Spec(
+            id="wf",
+            requirements=[],
+            workflow=[],
+            channels=["file:///tmp/ecoscope-workflows/release/artifacts/"],
+        )
+        assert spec.requires_local_release_artifacts
+
     def test_spec_sha256_ignores_channels(self):
         without = Spec(id="wf", requirements=[], workflow=[])
         with_channels = Spec(id="wf", requirements=[], workflow=[], channels=["conda-forge"])

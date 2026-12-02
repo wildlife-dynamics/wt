@@ -25,6 +25,7 @@ from wt_compiler.exceptions import (
     RegistryExecutionError,
     RegistryNotFoundError,
 )
+from wt_compiler.requirements import DEFAULT_CHANNELS
 from wt_compiler.spec import KnownTask, known_tasks
 
 
@@ -323,13 +324,8 @@ workflow: []
 
     @pytest.mark.asyncio
     @patch("wt_compiler.compiler.populate_known_tasks", new_callable=AsyncMock)
-    async def test_pypi_only_spec_uses_only_conda_forge_channel(self, mock_populate, tmp_path):
-        """Test that a PyPI-only spec only uses conda-forge, not all known channels.
-
-        When a spec has no conda requirements (only PyPI deps), the compiler should
-        not inject all known channels (including local file:// channels) into the
-        rattler solve. Only conda-forge is needed for the base python + uv packages.
-        """
+    async def test_pypi_only_spec_uses_default_channels(self, mock_populate, tmp_path):
+        """A PyPI-only spec solves against the default channels, with no local file:// ones."""
 
         spec_yaml = tmp_path / "spec.yaml"
         spec_yaml.write_text(
@@ -356,14 +352,7 @@ workflow: []
         call_args = mock_populate.call_args
         channels = call_args.kwargs.get("channels", [])
 
-        # Should only have conda-forge, not all known channels
-        assert len(channels) == 1, (
-            f"Expected exactly 1 channel (conda-forge) for PyPI-only spec, "
-            f"got {len(channels)}: {[c.name or c.base_url for c in channels]}"
-        )
-        assert "conda-forge" in (channels[0].name or channels[0].base_url), (
-            f"Expected conda-forge channel, got {channels[0].name or channels[0].base_url}"
-        )
+        assert [c.base_url for c in channels] == [c.base_url for c in DEFAULT_CHANNELS]
 
     @pytest.mark.asyncio
     @patch("wt_compiler.compiler.populate_known_tasks", new_callable=AsyncMock)

@@ -210,6 +210,11 @@ class TestResolveChannels:
         )
         assert _urls(result) == _urls([RELEASE_CHANNEL, MICROSOFT_CHANNEL, CONDA_FORGE_CHANNEL])
 
+    def test_resolve_channels_unlisted_requirement_channel_after_spec_channels(self):
+        custom = Channel(CUSTOM_CHANNEL_URL)
+        result = resolve_channels([custom], spec_channels=[CONDA_FORGE_CHANNEL, RELEASE_CHANNEL])
+        assert _urls(result) == _urls([CONDA_FORGE_CHANNEL, RELEASE_CHANNEL, custom])
+
     def test_resolve_channels_dedupes(self):
         custom = Channel(CUSTOM_CHANNEL_URL)
         result = resolve_channels([custom, Channel(CUSTOM_CHANNEL_URL)])

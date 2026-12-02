@@ -1356,12 +1356,12 @@ class Spec(_AllowArbitraryAndForbidExtra):
 
     @property
     def requires_local_release_artifacts(self) -> bool:
-        """Check if any requirements use local file:// channels."""
+        """Check if any requirement or ``channels:`` entry uses a local file:// channel."""
         return any(
             r.channel.base_url.startswith("file://")
             for r in self.requirements
             if isinstance(r, SpecRequirement)
-        )
+        ) or any(c.base_url.startswith("file://") for c in self.channels or [])
 
     @property
     def _flat_task_instances_with_defaults(self) -> list[TaskInstance]:

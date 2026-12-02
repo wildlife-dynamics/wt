@@ -1509,7 +1509,7 @@ class _StopAfterDiscoveryError(Exception):
     pass
 
 
-async def _discovery_channel_urls(tmp_path, spec_data):
+async def _discovery_channel_urls(tmp_path, spec_data, env_overrides_path=None):
     spec_file = tmp_path / "spec.yaml"
     ruamel.yaml.YAML().dump(spec_data, spec_file.open("w"))
     with (
@@ -1519,7 +1519,9 @@ async def _discovery_channel_urls(tmp_path, spec_data):
         ) as populate,
         pytest.raises(_StopAfterDiscoveryError),
     ):
-        await compile_workflow_from_yaml(spec_file, progress=False)
+        await compile_workflow_from_yaml(
+            spec_file, progress=False, env_overrides_path=env_overrides_path
+        )
     return [c.base_url for c in populate.call_args.kwargs["channels"]]
 
 
@@ -1550,7 +1552,12 @@ class TestDiscoveryChannels:
                 "workflow": [],
             },
         )
-        assert urls == [CONDA_FORGE_CHANNEL.base_url, RELEASE_CHANNEL.base_url]
+        # microsoft is pinned by the bundled test-feature injection.
+        assert urls == [
+            CONDA_FORGE_CHANNEL.base_url,
+            RELEASE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
 
     async def test_discovery_channels_prefix_of_pixi_channels(
         self, tmp_path, merged_default_feature
@@ -1565,6 +1572,46 @@ class TestDiscoveryChannels:
             .workspace.channels
         ]
         assert pixi_urls[: len(urls)] == urls
+
+    async def test_discovery_channels_pypi_only_honor_spec_channels(self, tmp_path):
+        urls = await _discovery_channel_urls(
+            tmp_path,
+            {
+                "id": "wf",
+                "requirements": [{"name": "foo", "git": "https://github.com/org/foo.git"}],
+                "channels": [RELEASE_CHANNEL.base_url, "conda-forge"],
+                "workflow": [],
+            },
+        )
+        assert urls[:2] == [RELEASE_CHANNEL.base_url, CONDA_FORGE_CHANNEL.base_url]
+
+    async def test_discovery_channels_include_runner_injected_channel(self, tmp_path):
+        override_file = tmp_path / "wt-compiler-env-overrides.toml"
+        override_file.write_text(
+            "[feature.runner.dependencies]\n"
+            f'foo = {{ version = "*", channel = "{CUSTOM_RELEASE_CHANNEL.base_url}" }}\n'
+        )
+        urls = await _discovery_channel_urls(
+            tmp_path,
+            {"id": "wf", "requirements": [_PLATFORM_REQ], "workflow": []},
+            env_overrides_path=override_file,
+        )
+        assert CUSTOM_RELEASE_CHANNEL.base_url in urls
+
+    async def test_discovery_warns_on_missing_local_channel(self, tmp_path, caplog):
+        missing = f"file://{tmp_path}/missing/"
+        with caplog.at_level("WARNING", logger="wt_compiler.compiler"):
+            urls = await _discovery_channel_urls(
+                tmp_path,
+                {
+                    "id": "wf",
+                    "requirements": [_PLATFORM_REQ],
+                    "channels": [missing, "conda-forge"],
+                    "workflow": [],
+                },
+            )
+        assert not [u for u in urls if u.startswith("file://")]
+        assert "missing" in caplog.text
 
     async def test_discover_tasks_from_spec_requirements_channels(self):
         with patch(

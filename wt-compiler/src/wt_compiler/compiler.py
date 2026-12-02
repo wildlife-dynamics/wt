@@ -47,7 +47,6 @@ from wt_compiler.pixi_toml_fragment import (
 )
 from wt_compiler.progress import spinner
 from wt_compiler.requirements import (
-    CONDA_FORGE_CHANNEL,
     ChannelType,
     resolve_channels,
 )
@@ -150,6 +149,13 @@ def compute_merged_default_feature(
         overrides=overrides_default,
         suppress_names=spec_supplied_names,
     )
+
+
+def _injected_channels(sections: list[FeatureSection]) -> list[Channel]:
+    """Return the channels pinned by the conda deps in *sections*, in order."""
+    return [
+        spec.channel for section in sections for spec in section.conda if spec.channel is not None
+    ]
 
 
 def _apply_variant_suffix(
@@ -783,12 +789,7 @@ class DagCompiler(BaseModel):
             dependencies.pop(req.name, None)
 
         # 1. Channels: shared resolver, so the runtime solve matches discovery.
-        injected_channels = [
-            spec.channel
-            for section in (default_section, runner_section, test_section)
-            for spec in section.conda
-            if spec.channel is not None
-        ]
+        injected_channels = _injected_channels([default_section, runner_section, test_section])
         channels = [
             c.base_url
             for c in resolve_channels(
@@ -1482,28 +1483,36 @@ async def compile_workflow_from_yaml(
             matchspec_str = f"{channel_str}::{req.name} {version_str}".strip()
             match_specs.append(MatchSpec(matchspec_str))
 
-        if conda_requirements:
-            # Same resolver as get_pixi_toml, so discovery sees the runtime channels.
-            unique_channels = resolve_channels(
-                channels,
-                spec_channels=parsed_reqs.channels,
-                injected_channels=[
-                    spec.channel for spec in merged_default.conda if spec.channel is not None
-                ],
+        # Same resolver and injected sections as get_pixi_toml, so discovery
+        # sees the runtime channels.
+        runner_test_sections = [
+            merge_features(
+                base=defaults.get_feature(name),
+                overrides=(
+                    env_overrides.get_feature(name)
+                    if env_overrides is not None
+                    else FeatureSection()
+                ),
+                suppress_names=spec_yaml_names,
             )
-
-            # Filter out file:// channels that don't exist on the local filesystem
-            def _local_channel_exists(channel: "Channel") -> bool:
-                base_url = channel.base_url
-                if base_url.startswith("file://"):
-                    local_path = Path(base_url.replace("file://", ""))
-                    return local_path.exists()
-                return True  # Non-local channels are always "valid"
-
-            unique_channels = [c for c in unique_channels if _local_channel_exists(c)]
-        else:
-            # PyPI-only: just need conda-forge for python + uv
-            unique_channels = [CONDA_FORGE_CHANNEL]
+            for name in ("runner", "test")
+        ]
+        unique_channels = resolve_channels(
+            channels,
+            spec_channels=parsed_reqs.channels,
+            injected_channels=_injected_channels([merged_default, *runner_test_sections]),
+        )
+        # A missing file:// channel can't be solved against here, but pixi.toml
+        # keeps it for the build env, so the two solves may differ.
+        missing_local = [
+            c.base_url
+            for c in unique_channels
+            if c.base_url.startswith("file://")
+            and not Path(c.base_url.removeprefix("file://")).exists()  # noqa: ASYNC240
+        ]
+        for url in missing_local:
+            logger.warning("Local channel %s does not exist; discovery solves without it.", url)
+        unique_channels = [c for c in unique_channels if c.base_url not in missing_local]
 
         # Fold merged_default into the discovery inputs. merged_default's
         # entries displace any same-name spec.yaml requirement on either

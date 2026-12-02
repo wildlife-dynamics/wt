@@ -167,18 +167,21 @@ When present, the list **replaces** the defaults, so it can reorder or drop
 them. Two kinds of channel are always included regardless:
 
 - **Requirement channels.** A channel named by a `requirements:` entry but
-  not listed here is placed ahead of the list, unless it is one of the
-  defaults, in which case it is placed after the list. Requirements without a
-  `channel` count as `conda-forge`.
+  not listed here is placed after the list, so your order wins. Requirements
+  without a `channel` count as `conda-forge`. (Without `channels`, such a
+  channel is placed ahead of the defaults instead.)
 - **Injected-dependency channels.** A channel pinned by a dependency the
   compiler injects (see [Injected Dependencies](wt-compiler.md#injected-dependencies))
-  or by `--env-overrides`, but not listed here, is placed after the list.
+  or by `--env-overrides`, in any feature, but not listed here, is placed
+  after the list.
   The bundled injections pin `ecoscope-workflows`, `conda-forge` and
   `microsoft`, so a dropped default is demoted to lowest priority in
   `pixi.toml` rather than removed.
 
 Other channels, such as `ecoscope-workflows-custom`, are only used when a
-requirement names them or this list includes them. For example, to make a
+requirement names them or this list includes them. A local `file://` channel
+that doesn't exist when compiling is skipped during discovery, with a warning,
+but stays in `pixi.toml`. For example, to make a
 transitive dependency's channel available without listing the dependency:
 
 ```yaml
