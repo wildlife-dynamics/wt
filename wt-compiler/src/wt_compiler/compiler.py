@@ -49,13 +49,8 @@ from wt_compiler.progress import spinner
 from wt_compiler.requirements import (
     CHANNELS,
     CONDA_FORGE_CHANNEL,
-    CUSTOM_LOCAL_CHANNEL,
-    CUSTOM_RELEASE_CHANNEL,
-    LOCAL_CHANNEL,
-    MICROSOFT_CHANNEL,
-    RELEASE_CHANNEL,
-    WT_LOCAL_CHANNEL,
     ChannelType,
+    resolve_channels,
 )
 from wt_compiler.spec import (
     DagTypes,
@@ -788,32 +783,21 @@ class DagCompiler(BaseModel):
             # entry that the spec.yaml or solver brought in.
             dependencies.pop(req.name, None)
 
-        # 1. Build channels list dynamically based on which channels are in requirements
-        channels: list[str] = []
-        if any(r.channel.base_url == LOCAL_CHANNEL.base_url for r in conda_reqs):
-            channels.append(LOCAL_CHANNEL.base_url)
-        if any(r.channel.base_url == WT_LOCAL_CHANNEL.base_url for r in conda_reqs):
-            channels.append(WT_LOCAL_CHANNEL.base_url)
-        if any(r.channel.base_url == CUSTOM_LOCAL_CHANNEL.base_url for r in conda_reqs):
-            channels.append(CUSTOM_LOCAL_CHANNEL.base_url)
-        if any(r.channel.base_url == CUSTOM_RELEASE_CHANNEL.base_url for r in conda_reqs):
-            channels.append(CUSTOM_RELEASE_CHANNEL.base_url)
-        # Append any custom (e.g. prefix.dev) channel base_urls from requirements that
-        # aren't already listed and aren't one of the standard channels added below, so
-        # the runtime pixi solve can find packages from those channels (#203).
-        standard_base_urls = {
-            RELEASE_CHANNEL.base_url,
-            CONDA_FORGE_CHANNEL.base_url,
-            MICROSOFT_CHANNEL.base_url,
-        }
-        for r in conda_reqs:
-            if r.channel.base_url not in channels and r.channel.base_url not in standard_base_urls:
-                channels.append(r.channel.base_url)
-        # Always add standard channels at the end
-        # Note: name can be None for custom channels but not for these standard channels
-        assert CONDA_FORGE_CHANNEL.name is not None  # noqa: S101  # type narrowing for mypy
-        assert MICROSOFT_CHANNEL.name is not None  # noqa: S101  # type narrowing for mypy
-        channels += [RELEASE_CHANNEL.base_url, CONDA_FORGE_CHANNEL.name, MICROSOFT_CHANNEL.name]
+        # 1. Channels: shared resolver, so the runtime solve matches discovery.
+        injected_channels = [
+            spec.channel
+            for section in (default_section, runner_section, test_section)
+            for spec in section.conda
+            if spec.channel is not None
+        ]
+        channels = [
+            c.base_url
+            for c in resolve_channels(
+                [r.channel for r in conda_reqs],
+                spec_channels=self.spec.channels,
+                injected_channels=injected_channels,
+            )
+        ]
 
         # 2. Build workspace with dynamic channels
         # (pydantic validators accept strings and parse them to Channel objects)

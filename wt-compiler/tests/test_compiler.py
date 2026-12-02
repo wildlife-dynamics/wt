@@ -29,7 +29,14 @@ from wt_compiler.compiler import (
 )
 from wt_compiler.env_overrides import load_env_overrides_file
 from wt_compiler.jsonschema import ReactJSONSchemaFormOverrides
-from wt_compiler.requirements import CONDA_FORGE_CHANNEL, WT_LOCAL_CHANNEL
+from wt_compiler.requirements import (
+    CONDA_FORGE_CHANNEL,
+    CUSTOM_RELEASE_CHANNEL,
+    LOCAL_CHANNEL,
+    MICROSOFT_CHANNEL,
+    RELEASE_CHANNEL,
+    WT_LOCAL_CHANNEL,
+)
 from wt_compiler.spec import (
     KnownTask,
     Spec,
@@ -272,6 +279,63 @@ class TestDagCompiler:
         # The dependency entry references the custom channel.
         assert "custom-pkg" in pixi_toml.dependencies
         assert pixi_toml.dependencies["custom-pkg"].channel.base_url == custom_channel
+
+    def test_get_pixi_toml_channel_order_unchanged(self, merged_default_feature):
+        gcf = "https://repo.prefix.dev/ecoscope-workflows-gcf/"
+        spec = Spec(
+            id="order_workflow",
+            requirements=[
+                SpecRequirement(name="a", version="*", channel=gcf),
+                SpecRequirement(name="b", version="*", channel=CUSTOM_RELEASE_CHANNEL.base_url),
+                SpecRequirement(name="c", version="*", channel=LOCAL_CHANNEL.base_url),
+            ],
+            workflow=[],
+        )
+        pixi_toml = DagCompiler(spec=spec).get_pixi_toml(
+            merged_default_feature=merged_default_feature
+        )
+        assert [c.base_url for c in pixi_toml.workspace.channels] == [
+            LOCAL_CHANNEL.base_url,
+            CUSTOM_RELEASE_CHANNEL.base_url,
+            gcf,
+            RELEASE_CHANNEL.base_url,
+            CONDA_FORGE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
+
+    def test_get_pixi_toml_spec_channels_set_order(self, merged_default_feature):
+        spec = Spec(
+            id="channels_workflow",
+            requirements=[],
+            channels=["conda-forge", RELEASE_CHANNEL.base_url],
+            workflow=[],
+        )
+        pixi_toml = DagCompiler(spec=spec).get_pixi_toml(
+            merged_default_feature=merged_default_feature
+        )
+        # microsoft is not listed but is appended: the test feature pins playwright to it.
+        assert [c.base_url for c in pixi_toml.workspace.channels] == [
+            CONDA_FORGE_CHANNEL.base_url,
+            RELEASE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
+
+    def test_get_pixi_toml_injected_channel_kept(self, merged_default_feature):
+        spec = Spec(
+            id="channels_workflow",
+            requirements=[],
+            channels=[RELEASE_CHANNEL.base_url],
+            workflow=[],
+        )
+        pixi_toml = DagCompiler(spec=spec).get_pixi_toml(
+            merged_default_feature=merged_default_feature
+        )
+        urls = [c.base_url for c in pixi_toml.workspace.channels]
+        assert urls == [
+            RELEASE_CHANNEL.base_url,
+            CONDA_FORGE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
 
     def test_get_pixi_toml_with_pypi_deps(self, merged_default_feature):
         """Test pixi.toml generation with mixed conda and pypi requirements."""
