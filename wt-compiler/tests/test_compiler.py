@@ -29,7 +29,7 @@ from wt_compiler.compiler import (
 )
 from wt_compiler.env_overrides import load_env_overrides_file
 from wt_compiler.jsonschema import ReactJSONSchemaFormOverrides
-from wt_compiler.requirements import WT_LOCAL_CHANNEL
+from wt_compiler.requirements import CONDA_FORGE_CHANNEL, WT_LOCAL_CHANNEL
 from wt_compiler.spec import (
     KnownTask,
     Spec,
@@ -502,6 +502,18 @@ class TestDagCompiler:
 
 class TestParseRequirementsFromYaml:
     """Tests for _parse_requirements_from_yaml with mixed requirements."""
+
+    def test_parse_requirements_from_yaml_reads_channels(self, tmp_path):
+        yaml = ruamel.yaml.YAML()
+        with_channels = tmp_path / "with.yaml"
+        base = {"id": "test", "requirements": [{"requirement": "python>=3.10"}], "workflow": []}
+        yaml.dump({**base, "channels": ["conda-forge"]}, with_channels.open("w"))
+        without_channels = tmp_path / "without.yaml"
+        yaml.dump(base, without_channels.open("w"))
+
+        parsed = _parse_requirements_from_yaml(with_channels).channels
+        assert [c.base_url for c in parsed] == [CONDA_FORGE_CHANNEL.base_url]
+        assert _parse_requirements_from_yaml(without_channels).channels is None
 
     def test_conda_only(self, tmp_path):
         """Test parsing YAML with only conda requirements."""

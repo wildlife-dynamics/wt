@@ -1293,7 +1293,7 @@ class Metadata(_AllowExtra):
     keywords: list[str] = Field(default_factory=list)
 
 
-class Spec(_ForbidExtra):
+class Spec(_AllowArbitraryAndForbidExtra):
     """Complete workflow specification.
 
     This is the root model for a workflow spec.yaml file, containing
@@ -1308,6 +1308,13 @@ class Spec(_ForbidExtra):
         """
     )
     requirements: list[Requirement]
+    channels: list[ChannelType] | None = Field(
+        default=None,
+        description=(
+            "Ordered conda channels (highest priority first) that replace the default channel "
+            "list. Channels named by requirements are always included."
+        ),
+    )
     metadata: Metadata | None = Field(
         default=None,
         description="Optional human-facing workflow metadata for catalog discovery.",
@@ -1332,9 +1339,9 @@ class Spec(_ForbidExtra):
 
     @property
     def sha256(self) -> str:
-        """Generate SHA256 hash of the workflow (excluding requirements and metadata)."""
+        """Generate SHA256 hash of the workflow (excluding requirements, channels and metadata)."""
         return hashlib.sha256(
-            self.model_dump_json(exclude={"requirements", "metadata"}).encode()
+            self.model_dump_json(exclude={"requirements", "metadata", "channels"}).encode()
         ).hexdigest()
 
     @property

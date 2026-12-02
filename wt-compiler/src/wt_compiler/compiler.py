@@ -15,7 +15,7 @@ import jsonschema
 import pydot as dot
 import ruamel.yaml
 from jinja2 import Environment, FileSystemLoader
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, computed_field
 from rattler import Channel, MatchSpec, NamelessMatchSpec
 from wt_contracts import ValidationError
 from wt_contracts.params import LATEST_RULES as CANONICAL_PARAMS_RULES
@@ -55,6 +55,7 @@ from wt_compiler.requirements import (
     MICROSOFT_CHANNEL,
     RELEASE_CHANNEL,
     WT_LOCAL_CHANNEL,
+    ChannelType,
 )
 from wt_compiler.spec import (
     DagTypes,
@@ -1350,14 +1351,21 @@ def compile_workflow(
     )
 
 
+_SPEC_CHANNELS_ADAPTER: TypeAdapter[list[Channel] | None] = TypeAdapter(
+    list[ChannelType] | None, config=ConfigDict(arbitrary_types_allowed=True)
+)
+
+
 class ParsedRequirements(NamedTuple):
     """Result of parsing requirements from a spec YAML.
 
     Separates conda (SpecRequirement) and pypi (PyPIRequirement) dependencies.
+    ``channels`` is the spec's top-level ``channels:`` list, or ``None`` if absent.
     """
 
     conda: list[SpecRequirement]
     pypi: list[PyPIRequirement]
+    channels: list[Channel] | None = None
 
 
 def _parse_requirements_from_yaml(yaml_path: Path) -> ParsedRequirements:
@@ -1394,7 +1402,8 @@ def _parse_requirements_from_yaml(yaml_path: Path) -> ParsedRequirements:
         else:
             conda_requirements.append(SpecRequirement.model_validate(req_data))
 
-    return ParsedRequirements(conda=conda_requirements, pypi=pypi_requirements)
+    channels = _SPEC_CHANNELS_ADAPTER.validate_python(data.get("channels"))
+    return ParsedRequirements(conda=conda_requirements, pypi=pypi_requirements, channels=channels)
 
 
 async def compile_workflow_from_yaml(
