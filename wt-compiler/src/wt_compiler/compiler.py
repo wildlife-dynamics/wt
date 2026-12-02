@@ -47,7 +47,6 @@ from wt_compiler.pixi_toml_fragment import (
 )
 from wt_compiler.progress import spinner
 from wt_compiler.requirements import (
-    CHANNELS,
     CONDA_FORGE_CHANNEL,
     ChannelType,
     resolve_channels,
@@ -1483,15 +1482,15 @@ async def compile_workflow_from_yaml(
             matchspec_str = f"{channel_str}::{req.name} {version_str}".strip()
             match_specs.append(MatchSpec(matchspec_str))
 
-        # Deduplicate channels while preserving order, keyed by base_url
-        unique_channels = list({c.base_url: c for c in channels}.values())
-
         if conda_requirements:
-            # Add all known channels for transitive dependency resolution
-            # (only needed when there are conda requirements from custom channels)
-            for known_channel in CHANNELS:
-                if not any(c.base_url == known_channel.base_url for c in unique_channels):
-                    unique_channels.append(known_channel)
+            # Same resolver as get_pixi_toml, so discovery sees the runtime channels.
+            unique_channels = resolve_channels(
+                channels,
+                spec_channels=parsed_reqs.channels,
+                injected_channels=[
+                    spec.channel for spec in merged_default.conda if spec.channel is not None
+                ],
+            )
 
             # Filter out file:// channels that don't exist on the local filesystem
             def _local_channel_exists(channel: "Channel") -> bool:

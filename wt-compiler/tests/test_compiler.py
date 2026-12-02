@@ -3,7 +3,7 @@
 import email.parser
 import subprocess
 import zipfile
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import ruamel.yaml
@@ -24,9 +24,11 @@ from wt_compiler.compiler import (
     _build_installed_requirements,
     _parse_requirements_from_yaml,
     _remove_functionally_irrelevant_keys,
+    compile_workflow_from_yaml,
     compute_merged_default_feature,
     load_default_injections,
 )
+from wt_compiler.discovery import discover_tasks_from_spec_requirements
 from wt_compiler.env_overrides import load_env_overrides_file
 from wt_compiler.jsonschema import ReactJSONSchemaFormOverrides
 from wt_compiler.requirements import (
@@ -1501,3 +1503,73 @@ class TestCompiledArtifactsAreValidJsonSchema:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class _StopAfterDiscoveryError(Exception):
+    pass
+
+
+async def _discovery_channel_urls(tmp_path, spec_data):
+    spec_file = tmp_path / "spec.yaml"
+    ruamel.yaml.YAML().dump(spec_data, spec_file.open("w"))
+    with (
+        patch(
+            "wt_compiler.compiler.populate_known_tasks",
+            AsyncMock(side_effect=_StopAfterDiscoveryError),
+        ) as populate,
+        pytest.raises(_StopAfterDiscoveryError),
+    ):
+        await compile_workflow_from_yaml(spec_file, progress=False)
+    return [c.base_url for c in populate.call_args.kwargs["channels"]]
+
+
+_PLATFORM_REQ = {
+    "name": "ecoscope-platform",
+    "version": ">=2.0",
+    "channel": "https://repo.prefix.dev/ecoscope-workflows/",
+}
+
+
+class TestDiscoveryChannels:
+    """Discovery solves against the same channel list as the compiled pixi.toml."""
+
+    async def test_discovery_channels_exclude_custom_unless_referenced(self, tmp_path):
+        urls = await _discovery_channel_urls(
+            tmp_path, {"id": "wf", "requirements": [_PLATFORM_REQ], "workflow": []}
+        )
+        assert CUSTOM_RELEASE_CHANNEL.base_url not in urls
+        assert not [u for u in urls if u.startswith("file://")]
+
+    async def test_discovery_channels_honor_spec_channels(self, tmp_path):
+        urls = await _discovery_channel_urls(
+            tmp_path,
+            {
+                "id": "wf",
+                "requirements": [_PLATFORM_REQ],
+                "channels": ["conda-forge", RELEASE_CHANNEL.base_url],
+                "workflow": [],
+            },
+        )
+        assert urls == [CONDA_FORGE_CHANNEL.base_url, RELEASE_CHANNEL.base_url]
+
+    async def test_discovery_channels_prefix_of_pixi_channels(
+        self, tmp_path, merged_default_feature
+    ):
+        spec_data = {"id": "wf", "requirements": [_PLATFORM_REQ], "workflow": []}
+        urls = await _discovery_channel_urls(tmp_path, spec_data)
+        spec = Spec(id="wf", requirements=[SpecRequirement(**_PLATFORM_REQ)], workflow=[])
+        pixi_urls = [
+            c.base_url
+            for c in DagCompiler(spec=spec)
+            .get_pixi_toml(merged_default_feature=merged_default_feature)
+            .workspace.channels
+        ]
+        assert pixi_urls[: len(urls)] == urls
+
+    async def test_discover_tasks_from_spec_requirements_channels(self):
+        with patch(
+            "wt_compiler.discovery.discover_tasks_from_requirements", AsyncMock()
+        ) as discover:
+            await discover_tasks_from_spec_requirements([SpecRequirement(**_PLATFORM_REQ)])
+        urls = [c.base_url for c in discover.call_args.kwargs["channels"]]
+        assert CUSTOM_RELEASE_CHANNEL.base_url not in urls
