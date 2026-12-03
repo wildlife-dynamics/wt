@@ -27,7 +27,7 @@ from wt_compiler.exceptions import (
     RegistryExecutionError,
     RegistryNotFoundError,
 )
-from wt_compiler.requirements import CHANNELS
+from wt_compiler.requirements import resolve_channels
 from wt_compiler.spec import KnownTask, PyPIRequirement, TaskTag, known_tasks
 
 # Retry configuration for handling transient ENOTEMPTY errors during parallel install
@@ -549,16 +549,7 @@ async def discover_tasks_from_spec_requirements(
         matchspec_str = f"{channel.name or channel.base_url}::{req.name} {req.version.version}"
         match_specs.append(MatchSpec(matchspec_str))
 
-    # Remove duplicate channels from spec requirements
-    unique_channels = list({c.name or c.base_url: c for c in channels}.values())
-
-    # Add all known channels for transitive dependency resolution
-    # (only needed when there are actual conda requirements from custom channels)
-    if spec_requirements:
-        for known_channel in CHANNELS:
-            key = known_channel.name or known_channel.base_url
-            if key not in {c.name or c.base_url for c in unique_channels}:
-                unique_channels.append(known_channel)
+    unique_channels = resolve_channels(channels) if spec_requirements else []
 
     return await discover_tasks_from_requirements(
         match_specs,

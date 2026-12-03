@@ -3,7 +3,7 @@
 import email.parser
 import subprocess
 import zipfile
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import ruamel.yaml
@@ -24,12 +24,21 @@ from wt_compiler.compiler import (
     _build_installed_requirements,
     _parse_requirements_from_yaml,
     _remove_functionally_irrelevant_keys,
+    compile_workflow_from_yaml,
     compute_merged_default_feature,
     load_default_injections,
 )
+from wt_compiler.discovery import discover_tasks_from_spec_requirements
 from wt_compiler.env_overrides import load_env_overrides_file
 from wt_compiler.jsonschema import ReactJSONSchemaFormOverrides
-from wt_compiler.requirements import WT_LOCAL_CHANNEL
+from wt_compiler.requirements import (
+    CONDA_FORGE_CHANNEL,
+    CUSTOM_RELEASE_CHANNEL,
+    LOCAL_CHANNEL,
+    MICROSOFT_CHANNEL,
+    RELEASE_CHANNEL,
+    WT_LOCAL_CHANNEL,
+)
 from wt_compiler.spec import (
     KnownTask,
     Spec,
@@ -273,6 +282,63 @@ class TestDagCompiler:
         assert "custom-pkg" in pixi_toml.dependencies
         assert pixi_toml.dependencies["custom-pkg"].channel.base_url == custom_channel
 
+    def test_get_pixi_toml_channel_order_unchanged(self, merged_default_feature):
+        gcf = "https://repo.prefix.dev/ecoscope-workflows-gcf/"
+        spec = Spec(
+            id="order_workflow",
+            requirements=[
+                SpecRequirement(name="a", version="*", channel=gcf),
+                SpecRequirement(name="b", version="*", channel=CUSTOM_RELEASE_CHANNEL.base_url),
+                SpecRequirement(name="c", version="*", channel=LOCAL_CHANNEL.base_url),
+            ],
+            workflow=[],
+        )
+        pixi_toml = DagCompiler(spec=spec).get_pixi_toml(
+            merged_default_feature=merged_default_feature
+        )
+        assert [c.base_url for c in pixi_toml.workspace.channels] == [
+            LOCAL_CHANNEL.base_url,
+            CUSTOM_RELEASE_CHANNEL.base_url,
+            gcf,
+            RELEASE_CHANNEL.base_url,
+            CONDA_FORGE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
+
+    def test_get_pixi_toml_spec_channels_set_order(self, merged_default_feature):
+        spec = Spec(
+            id="channels_workflow",
+            requirements=[],
+            channels=["conda-forge", RELEASE_CHANNEL.base_url],
+            workflow=[],
+        )
+        pixi_toml = DagCompiler(spec=spec).get_pixi_toml(
+            merged_default_feature=merged_default_feature
+        )
+        # microsoft is not listed but is appended: the test feature pins playwright to it.
+        assert [c.base_url for c in pixi_toml.workspace.channels] == [
+            CONDA_FORGE_CHANNEL.base_url,
+            RELEASE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
+
+    def test_get_pixi_toml_injected_channel_kept(self, merged_default_feature):
+        spec = Spec(
+            id="channels_workflow",
+            requirements=[],
+            channels=[RELEASE_CHANNEL.base_url],
+            workflow=[],
+        )
+        pixi_toml = DagCompiler(spec=spec).get_pixi_toml(
+            merged_default_feature=merged_default_feature
+        )
+        urls = [c.base_url for c in pixi_toml.workspace.channels]
+        assert urls == [
+            RELEASE_CHANNEL.base_url,
+            CONDA_FORGE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
+
     def test_get_pixi_toml_with_pypi_deps(self, merged_default_feature):
         """Test pixi.toml generation with mixed conda and pypi requirements."""
         spec = Spec(
@@ -502,6 +568,18 @@ class TestDagCompiler:
 
 class TestParseRequirementsFromYaml:
     """Tests for _parse_requirements_from_yaml with mixed requirements."""
+
+    def test_parse_requirements_from_yaml_reads_channels(self, tmp_path):
+        yaml = ruamel.yaml.YAML()
+        with_channels = tmp_path / "with.yaml"
+        base = {"id": "test", "requirements": [{"requirement": "python>=3.10"}], "workflow": []}
+        yaml.dump({**base, "channels": ["conda-forge"]}, with_channels.open("w"))
+        without_channels = tmp_path / "without.yaml"
+        yaml.dump(base, without_channels.open("w"))
+
+        parsed = _parse_requirements_from_yaml(with_channels).channels
+        assert [c.base_url for c in parsed] == [CONDA_FORGE_CHANNEL.base_url]
+        assert _parse_requirements_from_yaml(without_channels).channels is None
 
     def test_conda_only(self, tmp_path):
         """Test parsing YAML with only conda requirements."""
@@ -1425,3 +1503,120 @@ class TestCompiledArtifactsAreValidJsonSchema:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class _StopAfterDiscoveryError(Exception):
+    pass
+
+
+async def _discovery_channel_urls(tmp_path, spec_data, env_overrides_path=None):
+    spec_file = tmp_path / "spec.yaml"
+    ruamel.yaml.YAML().dump(spec_data, spec_file.open("w"))
+    with (
+        patch(
+            "wt_compiler.compiler.populate_known_tasks",
+            AsyncMock(side_effect=_StopAfterDiscoveryError),
+        ) as populate,
+        pytest.raises(_StopAfterDiscoveryError),
+    ):
+        await compile_workflow_from_yaml(
+            spec_file, progress=False, env_overrides_path=env_overrides_path
+        )
+    return [c.base_url for c in populate.call_args.kwargs["channels"]]
+
+
+_PLATFORM_REQ = {
+    "name": "ecoscope-platform",
+    "version": ">=2.0",
+    "channel": "https://repo.prefix.dev/ecoscope-workflows/",
+}
+
+
+class TestDiscoveryChannels:
+    """Discovery solves against the same channel list as the compiled pixi.toml."""
+
+    async def test_discovery_channels_exclude_custom_unless_referenced(self, tmp_path):
+        urls = await _discovery_channel_urls(
+            tmp_path, {"id": "wf", "requirements": [_PLATFORM_REQ], "workflow": []}
+        )
+        assert CUSTOM_RELEASE_CHANNEL.base_url not in urls
+        assert not [u for u in urls if u.startswith("file://")]
+
+    async def test_discovery_channels_honor_spec_channels(self, tmp_path):
+        urls = await _discovery_channel_urls(
+            tmp_path,
+            {
+                "id": "wf",
+                "requirements": [_PLATFORM_REQ],
+                "channels": ["conda-forge", RELEASE_CHANNEL.base_url],
+                "workflow": [],
+            },
+        )
+        # microsoft is pinned by the bundled test-feature injection.
+        assert urls == [
+            CONDA_FORGE_CHANNEL.base_url,
+            RELEASE_CHANNEL.base_url,
+            MICROSOFT_CHANNEL.base_url,
+        ]
+
+    async def test_discovery_channels_prefix_of_pixi_channels(
+        self, tmp_path, merged_default_feature
+    ):
+        spec_data = {"id": "wf", "requirements": [_PLATFORM_REQ], "workflow": []}
+        urls = await _discovery_channel_urls(tmp_path, spec_data)
+        spec = Spec(id="wf", requirements=[SpecRequirement(**_PLATFORM_REQ)], workflow=[])
+        pixi_urls = [
+            c.base_url
+            for c in DagCompiler(spec=spec)
+            .get_pixi_toml(merged_default_feature=merged_default_feature)
+            .workspace.channels
+        ]
+        assert pixi_urls[: len(urls)] == urls
+
+    async def test_discovery_channels_pypi_only_honor_spec_channels(self, tmp_path):
+        urls = await _discovery_channel_urls(
+            tmp_path,
+            {
+                "id": "wf",
+                "requirements": [{"name": "foo", "git": "https://github.com/org/foo.git"}],
+                "channels": [RELEASE_CHANNEL.base_url, "conda-forge"],
+                "workflow": [],
+            },
+        )
+        assert urls[:2] == [RELEASE_CHANNEL.base_url, CONDA_FORGE_CHANNEL.base_url]
+
+    async def test_discovery_channels_include_runner_injected_channel(self, tmp_path):
+        override_file = tmp_path / "wt-compiler-env-overrides.toml"
+        override_file.write_text(
+            "[feature.runner.dependencies]\n"
+            f'foo = {{ version = "*", channel = "{CUSTOM_RELEASE_CHANNEL.base_url}" }}\n'
+        )
+        urls = await _discovery_channel_urls(
+            tmp_path,
+            {"id": "wf", "requirements": [_PLATFORM_REQ], "workflow": []},
+            env_overrides_path=override_file,
+        )
+        assert CUSTOM_RELEASE_CHANNEL.base_url in urls
+
+    async def test_discovery_warns_on_missing_local_channel(self, tmp_path, caplog):
+        missing = f"file://{tmp_path}/missing/"
+        with caplog.at_level("WARNING", logger="wt_compiler.compiler"):
+            urls = await _discovery_channel_urls(
+                tmp_path,
+                {
+                    "id": "wf",
+                    "requirements": [_PLATFORM_REQ],
+                    "channels": [missing, "conda-forge"],
+                    "workflow": [],
+                },
+            )
+        assert not [u for u in urls if u.startswith("file://")]
+        assert "missing" in caplog.text
+
+    async def test_discover_tasks_from_spec_requirements_channels(self):
+        with patch(
+            "wt_compiler.discovery.discover_tasks_from_requirements", AsyncMock()
+        ) as discover:
+            await discover_tasks_from_spec_requirements([SpecRequirement(**_PLATFORM_REQ)])
+        urls = [c.base_url for c in discover.call_args.kwargs["channels"]]
+        assert CUSTOM_RELEASE_CHANNEL.base_url not in urls

@@ -15,7 +15,7 @@ import jsonschema
 import pydot as dot
 import ruamel.yaml
 from jinja2 import Environment, FileSystemLoader
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, computed_field
 from rattler import Channel, MatchSpec, NamelessMatchSpec
 from wt_contracts import ValidationError
 from wt_contracts.params import LATEST_RULES as CANONICAL_PARAMS_RULES
@@ -47,14 +47,8 @@ from wt_compiler.pixi_toml_fragment import (
 )
 from wt_compiler.progress import spinner
 from wt_compiler.requirements import (
-    CHANNELS,
-    CONDA_FORGE_CHANNEL,
-    CUSTOM_LOCAL_CHANNEL,
-    CUSTOM_RELEASE_CHANNEL,
-    LOCAL_CHANNEL,
-    MICROSOFT_CHANNEL,
-    RELEASE_CHANNEL,
-    WT_LOCAL_CHANNEL,
+    ChannelType,
+    resolve_channels,
 )
 from wt_compiler.spec import (
     DagTypes,
@@ -155,6 +149,13 @@ def compute_merged_default_feature(
         overrides=overrides_default,
         suppress_names=spec_supplied_names,
     )
+
+
+def _injected_channels(sections: list[FeatureSection]) -> list[Channel]:
+    """Return the channels pinned by the conda deps in *sections*, in order."""
+    return [
+        spec.channel for section in sections for spec in section.conda if spec.channel is not None
+    ]
 
 
 def _apply_variant_suffix(
@@ -787,32 +788,16 @@ class DagCompiler(BaseModel):
             # entry that the spec.yaml or solver brought in.
             dependencies.pop(req.name, None)
 
-        # 1. Build channels list dynamically based on which channels are in requirements
-        channels: list[str] = []
-        if any(r.channel.base_url == LOCAL_CHANNEL.base_url for r in conda_reqs):
-            channels.append(LOCAL_CHANNEL.base_url)
-        if any(r.channel.base_url == WT_LOCAL_CHANNEL.base_url for r in conda_reqs):
-            channels.append(WT_LOCAL_CHANNEL.base_url)
-        if any(r.channel.base_url == CUSTOM_LOCAL_CHANNEL.base_url for r in conda_reqs):
-            channels.append(CUSTOM_LOCAL_CHANNEL.base_url)
-        if any(r.channel.base_url == CUSTOM_RELEASE_CHANNEL.base_url for r in conda_reqs):
-            channels.append(CUSTOM_RELEASE_CHANNEL.base_url)
-        # Append any custom (e.g. prefix.dev) channel base_urls from requirements that
-        # aren't already listed and aren't one of the standard channels added below, so
-        # the runtime pixi solve can find packages from those channels (#203).
-        standard_base_urls = {
-            RELEASE_CHANNEL.base_url,
-            CONDA_FORGE_CHANNEL.base_url,
-            MICROSOFT_CHANNEL.base_url,
-        }
-        for r in conda_reqs:
-            if r.channel.base_url not in channels and r.channel.base_url not in standard_base_urls:
-                channels.append(r.channel.base_url)
-        # Always add standard channels at the end
-        # Note: name can be None for custom channels but not for these standard channels
-        assert CONDA_FORGE_CHANNEL.name is not None  # noqa: S101  # type narrowing for mypy
-        assert MICROSOFT_CHANNEL.name is not None  # noqa: S101  # type narrowing for mypy
-        channels += [RELEASE_CHANNEL.base_url, CONDA_FORGE_CHANNEL.name, MICROSOFT_CHANNEL.name]
+        # 1. Channels: shared resolver, so the runtime solve matches discovery.
+        injected_channels = _injected_channels([default_section, runner_section, test_section])
+        channels = [
+            c.base_url
+            for c in resolve_channels(
+                [r.channel for r in conda_reqs],
+                spec_channels=self.spec.channels,
+                injected_channels=injected_channels,
+            )
+        ]
 
         # 2. Build workspace with dynamic channels
         # (pydantic validators accept strings and parse them to Channel objects)
@@ -1350,14 +1335,21 @@ def compile_workflow(
     )
 
 
+_SPEC_CHANNELS_ADAPTER: TypeAdapter[list[Channel] | None] = TypeAdapter(
+    list[ChannelType] | None, config=ConfigDict(arbitrary_types_allowed=True)
+)
+
+
 class ParsedRequirements(NamedTuple):
     """Result of parsing requirements from a spec YAML.
 
     Separates conda (SpecRequirement) and pypi (PyPIRequirement) dependencies.
+    ``channels`` is the spec's top-level ``channels:`` list, or ``None`` if absent.
     """
 
     conda: list[SpecRequirement]
     pypi: list[PyPIRequirement]
+    channels: list[Channel] | None = None
 
 
 def _parse_requirements_from_yaml(yaml_path: Path) -> ParsedRequirements:
@@ -1394,7 +1386,8 @@ def _parse_requirements_from_yaml(yaml_path: Path) -> ParsedRequirements:
         else:
             conda_requirements.append(SpecRequirement.model_validate(req_data))
 
-    return ParsedRequirements(conda=conda_requirements, pypi=pypi_requirements)
+    channels = _SPEC_CHANNELS_ADAPTER.validate_python(data.get("channels"))
+    return ParsedRequirements(conda=conda_requirements, pypi=pypi_requirements, channels=channels)
 
 
 async def compile_workflow_from_yaml(
@@ -1490,28 +1483,36 @@ async def compile_workflow_from_yaml(
             matchspec_str = f"{channel_str}::{req.name} {version_str}".strip()
             match_specs.append(MatchSpec(matchspec_str))
 
-        # Deduplicate channels while preserving order, keyed by base_url
-        unique_channels = list({c.base_url: c for c in channels}.values())
-
-        if conda_requirements:
-            # Add all known channels for transitive dependency resolution
-            # (only needed when there are conda requirements from custom channels)
-            for known_channel in CHANNELS:
-                if not any(c.base_url == known_channel.base_url for c in unique_channels):
-                    unique_channels.append(known_channel)
-
-            # Filter out file:// channels that don't exist on the local filesystem
-            def _local_channel_exists(channel: "Channel") -> bool:
-                base_url = channel.base_url
-                if base_url.startswith("file://"):
-                    local_path = Path(base_url.replace("file://", ""))
-                    return local_path.exists()
-                return True  # Non-local channels are always "valid"
-
-            unique_channels = [c for c in unique_channels if _local_channel_exists(c)]
-        else:
-            # PyPI-only: just need conda-forge for python + uv
-            unique_channels = [CONDA_FORGE_CHANNEL]
+        # Same resolver and injected sections as get_pixi_toml, so discovery
+        # sees the runtime channels.
+        runner_test_sections = [
+            merge_features(
+                base=defaults.get_feature(name),
+                overrides=(
+                    env_overrides.get_feature(name)
+                    if env_overrides is not None
+                    else FeatureSection()
+                ),
+                suppress_names=spec_yaml_names,
+            )
+            for name in ("runner", "test")
+        ]
+        unique_channels = resolve_channels(
+            channels,
+            spec_channels=parsed_reqs.channels,
+            injected_channels=_injected_channels([merged_default, *runner_test_sections]),
+        )
+        # A missing file:// channel can't be solved against here, but pixi.toml
+        # keeps it for the build env, so the two solves may differ.
+        missing_local = [
+            c.base_url
+            for c in unique_channels
+            if c.base_url.startswith("file://")
+            and not Path(c.base_url.removeprefix("file://")).exists()  # noqa: ASYNC240
+        ]
+        for url in missing_local:
+            logger.warning("Local channel %s does not exist; discovery solves without it.", url)
+        unique_channels = [c for c in unique_channels if c.base_url not in missing_local]
 
         # Fold merged_default into the discovery inputs. merged_default's
         # entries displace any same-name spec.yaml requirement on either

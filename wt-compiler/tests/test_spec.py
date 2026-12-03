@@ -6,6 +6,7 @@ import pytest
 import ruamel.yaml
 from pydantic import ValidationError
 
+from wt_compiler.requirements import CONDA_FORGE_CHANNEL
 from wt_compiler.spec import (
     InlineValue,
     KnownTask,
@@ -1139,3 +1140,37 @@ class TestTaskInstanceDependencies:
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+
+class TestSpecChannels:
+    """Tests for the optional top-level spec.yaml channels list."""
+
+    GCF_URL = "https://repo.prefix.dev/ecoscope-workflows-gcf/"
+
+    def test_spec_channels_parsed(self):
+        spec = Spec(id="wf", requirements=[], workflow=[], channels=["conda-forge", self.GCF_URL])
+        assert [c.base_url for c in spec.channels] == [
+            CONDA_FORGE_CHANNEL.base_url,
+            self.GCF_URL,
+        ]
+
+    def test_spec_channels_default_none(self):
+        assert Spec(id="wf", requirements=[], workflow=[]).channels is None
+
+    def test_spec_channels_unknown_bare_name_rejected(self):
+        with pytest.raises(ValidationError):
+            Spec(id="wf", requirements=[], workflow=[], channels=["not-a-channel"])
+
+    def test_requires_local_release_artifacts_from_spec_channels(self):
+        spec = Spec(
+            id="wf",
+            requirements=[],
+            workflow=[],
+            channels=["file:///tmp/ecoscope-workflows/release/artifacts/"],
+        )
+        assert spec.requires_local_release_artifacts
+
+    def test_spec_sha256_ignores_channels(self):
+        without = Spec(id="wf", requirements=[], workflow=[])
+        with_channels = Spec(id="wf", requirements=[], workflow=[], channels=["conda-forge"])
+        assert without.sha256 == with_channels.sha256

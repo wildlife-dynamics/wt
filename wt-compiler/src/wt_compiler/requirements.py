@@ -1,6 +1,7 @@
 """Requirement handling for rattler channels and match specifications."""
 
 import os
+from collections.abc import Sequence
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Annotated, TypedDict, cast
 from urllib.parse import urlparse
@@ -42,6 +43,60 @@ CHANNELS: list[Channel] = [
     CONDA_FORGE_CHANNEL,
     MICROSOFT_CHANNEL,
 ]
+DEFAULT_CHANNELS: list[Channel] = [RELEASE_CHANNEL, CONDA_FORGE_CHANNEL, MICROSOFT_CHANNEL]
+# Requirement channels that are prepended ahead of the others, in this order.
+_PREPEND_ORDER: list[Channel] = [
+    LOCAL_CHANNEL,
+    WT_LOCAL_CHANNEL,
+    CUSTOM_LOCAL_CHANNEL,
+    CUSTOM_RELEASE_CHANNEL,
+]
+
+
+def resolve_channels(
+    requirement_channels: Sequence[Channel],
+    *,
+    spec_channels: Sequence[Channel] | None = None,
+    injected_channels: Sequence[Channel] = (),
+) -> list[Channel]:
+    """Build the ordered (highest priority first) channel list for a solve.
+
+    The base list is ``spec_channels`` when given, else :data:`DEFAULT_CHANNELS`.
+    Channels pinned by spec requirements but absent from the base are prepended
+    to the defaults, but appended after ``spec_channels`` so the author's order
+    wins. Default channels are always appended, so dropping one from
+    ``spec_channels`` demotes it (requirements default to conda-forge). Channels
+    pinned only by injected deps are appended, so no pinned dep is stranded.
+
+    Args:
+        requirement_channels: Channels named by spec.yaml ``requirements:``.
+        spec_channels: The spec.yaml ``channels:`` list, which replaces the defaults.
+        injected_channels: Channels named by bundled or override-injected deps.
+
+    Returns:
+        Channels deduplicated by ``base_url``.
+
+    Examples:
+        >>> [c.name for c in resolve_channels([])]
+        ['ecoscope-workflows', 'conda-forge', 'microsoft']
+    """
+    base = list(spec_channels) if spec_channels is not None else DEFAULT_CHANNELS
+    base_urls = {c.base_url for c in base}
+    default_urls = {c.base_url for c in DEFAULT_CHANNELS}
+    extra = [c for c in requirement_channels if c.base_url not in base_urls]
+    demoted = [c for c in extra if c.base_url in default_urls]
+    extra = [c for c in extra if c.base_url not in default_urls]
+    known = [k for k in _PREPEND_ORDER if any(c.base_url == k.base_url for c in extra)]
+    known_urls = {k.base_url for k in known}
+    pinned = known + [c for c in extra if c.base_url not in known_urls]
+    head, tail = (pinned, []) if spec_channels is None else ([], pinned)
+
+    result: dict[str, Channel] = {}
+    for channel in [*head, *base, *tail, *demoted, *injected_channels]:
+        result.setdefault(channel.base_url, channel)
+    return list(result.values())
+
+
 PLATFORMS: list[Platform] = [
     Platform("linux-64"),
     Platform("linux-aarch64"),

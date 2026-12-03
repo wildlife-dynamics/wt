@@ -9,12 +9,16 @@ from rattler import Channel, NamelessMatchSpec
 import wt_compiler.requirements as req_mod
 from wt_compiler.requirements import (
     CONDA_FORGE_CHANNEL,
+    CUSTOM_RELEASE_CHANNEL,
+    DEFAULT_CHANNELS,
+    LOCAL_CHANNEL,
     MICROSOFT_CHANNEL,
     RELEASE_CHANNEL,
     _channel_from_str,
     _namelessmatchspec_from_dict,
     _serialize_channel,
     _serialize_namelessmatchspec,
+    resolve_channels,
 )
 
 CUSTOM_CHANNEL_URL = "https://repo.prefix.dev/ecoscope-workflows-gcf/"
@@ -145,3 +149,73 @@ class TestNamelessMatchSpecFromDictCustomChannel:
 
         assert nms.version == ">=1.0"
         assert nms.channel.base_url == CUSTOM_CHANNEL_URL
+
+
+def _urls(channels):
+    return [c.base_url for c in channels]
+
+
+class TestResolveChannels:
+    """Tests for resolve_channels ordering and defaulting rules."""
+
+    def test_resolve_channels_defaults_only(self):
+        assert _urls(resolve_channels([])) == _urls(DEFAULT_CHANNELS)
+        assert _urls(DEFAULT_CHANNELS) == _urls(
+            [RELEASE_CHANNEL, CONDA_FORGE_CHANNEL, MICROSOFT_CHANNEL]
+        )
+
+    def test_resolve_channels_requirement_channels_prepended_in_known_order(self):
+        custom = Channel(CUSTOM_CHANNEL_URL)
+        result = resolve_channels([custom, CUSTOM_RELEASE_CHANNEL, LOCAL_CHANNEL])
+        assert _urls(result) == _urls(
+            [
+                LOCAL_CHANNEL,
+                CUSTOM_RELEASE_CHANNEL,
+                custom,
+                RELEASE_CHANNEL,
+                CONDA_FORGE_CHANNEL,
+                MICROSOFT_CHANNEL,
+            ]
+        )
+
+    def test_resolve_channels_requirement_on_default_not_duplicated(self):
+        assert _urls(resolve_channels([CONDA_FORGE_CHANNEL])) == _urls(DEFAULT_CHANNELS)
+
+    def test_resolve_channels_spec_channels_replace_defaults(self):
+        result = resolve_channels([], spec_channels=[CONDA_FORGE_CHANNEL, RELEASE_CHANNEL])
+        assert _urls(result) == _urls([CONDA_FORGE_CHANNEL, RELEASE_CHANNEL])
+
+    def test_resolve_channels_spec_channels_keep_position_of_pinned(self):
+        result = resolve_channels(
+            [CUSTOM_RELEASE_CHANNEL],
+            spec_channels=[CONDA_FORGE_CHANNEL, CUSTOM_RELEASE_CHANNEL],
+        )
+        assert _urls(result) == _urls([CONDA_FORGE_CHANNEL, CUSTOM_RELEASE_CHANNEL])
+
+    def test_resolve_channels_injected_appended(self):
+        result = resolve_channels(
+            [], spec_channels=[RELEASE_CHANNEL], injected_channels=[CONDA_FORGE_CHANNEL]
+        )
+        assert _urls(result) == _urls([RELEASE_CHANNEL, CONDA_FORGE_CHANNEL])
+
+    def test_resolve_channels_empty_spec_channels(self):
+        result = resolve_channels([RELEASE_CHANNEL], spec_channels=[])
+        assert _urls(result) == _urls([RELEASE_CHANNEL])
+
+    def test_resolve_channels_dropped_default_requirement_channel_appended(self):
+        # Requirements default to conda-forge; dropping it from channels: must demote it.
+        result = resolve_channels(
+            [CONDA_FORGE_CHANNEL, RELEASE_CHANNEL],
+            spec_channels=[RELEASE_CHANNEL, MICROSOFT_CHANNEL],
+        )
+        assert _urls(result) == _urls([RELEASE_CHANNEL, MICROSOFT_CHANNEL, CONDA_FORGE_CHANNEL])
+
+    def test_resolve_channels_unlisted_requirement_channel_after_spec_channels(self):
+        custom = Channel(CUSTOM_CHANNEL_URL)
+        result = resolve_channels([custom], spec_channels=[CONDA_FORGE_CHANNEL, RELEASE_CHANNEL])
+        assert _urls(result) == _urls([CONDA_FORGE_CHANNEL, RELEASE_CHANNEL, custom])
+
+    def test_resolve_channels_dedupes(self):
+        custom = Channel(CUSTOM_CHANNEL_URL)
+        result = resolve_channels([custom, Channel(CUSTOM_CHANNEL_URL)])
+        assert _urls(result).count(CUSTOM_CHANNEL_URL) == 1
