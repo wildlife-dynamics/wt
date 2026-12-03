@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.12.0 — 2026-12-03
+
+- Add an optional top-level `channels:` list to `spec.yaml`: ordered conda channels (highest priority first) that replace the default channel list. Channels named by requirements or injected dependencies are always kept, so a default left out of the list is demoted to lowest priority, not removed. Task discovery and the compiled `pixi.toml` now use the same channel list, so discovery no longer adds `ecoscope-workflows-custom` or local `file://` channels unless a requirement or `channels:` names them. Specs without `channels:` get the same `pixi.toml` channels as before ([#301](https://github.com/wildlife-dynamics/wt/pull/301))
+
 ## v0.11.2 — 2026-11-16
 
 - Raise the bundled default env-injection floor to `wt-runner>=0.3.4`
