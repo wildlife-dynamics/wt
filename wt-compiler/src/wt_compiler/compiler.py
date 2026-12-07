@@ -443,6 +443,8 @@ class DagCompiler(BaseModel):
         config["cache"] = self.caching_enabled and dag_type == "sequential"
         if config["cache"]:
             config["cache_specs"] = self._cache_specs()
+        if dag_type == "sequential":
+            config["release_after"] = _release_table(self.spec)
         return config
 
     def _cache_specs(self) -> dict[str, str]:
