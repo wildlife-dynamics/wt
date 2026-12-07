@@ -177,6 +177,20 @@ wait for the workflow process.
 
 ---
 
+## Execution record
+
+A container that dies whole can't report anything, so the proxy invokers record
+what they started. After its dispatch call returns, `CloudBatchInvoker` and
+`CloudRunJobsSandboxInvoker` write `execution.json` beside the run's results:
+`{"kind": ..., "name": ..., "created": ...}`, where `kind` is `cloud_batch_job` or
+`cloud_run_job_execution`, `name` is the full resource name, and `created` is an
+ISO 8601 UTC time. The write is create-only (an existing record is kept) and
+best-effort (failures are logged, never raised). `CloudRunJobsSandboxInvoker`
+writes it only with `skip_results_archive_upload`, since otherwise `results_url`
+is inside the job's container. Object-store URLs need the `gcp` extra.
+
+---
+
 ## CloudBatchInvoker
 
 Submits workflows to Google Cloud Batch for containerized execution. Jobs are

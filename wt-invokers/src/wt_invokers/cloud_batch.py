@@ -32,6 +32,7 @@ except ImportError:
     GCP_AVAILABLE = False
 
 from .abstract import AbstractInvoker
+from .execution import CLOUD_BATCH_JOB, write_execution_record
 from .utils import yaml_to_json
 
 
@@ -172,6 +173,9 @@ class CloudBatchInvoker(AbstractInvoker):
     ) -> None:
         """Invoke the workflow with GCP Cloud Batch API.
 
+        After the job is created, writes ``execution.json`` naming it beside
+        ``results_url``.
+
         Args:
             workflow_run_id: Unique identifier for this workflow run
             config_text: YAML configuration text for the workflow
@@ -275,7 +279,8 @@ class CloudBatchInvoker(AbstractInvoker):
         } | kwargs
 
         # Create and submit the job
-        await self._create_container_job(**params)
+        job = await self._create_container_job(**params)
+        await write_execution_record(results_url, CLOUD_BATCH_JOB, job.name)
 
     @property
     def is_waitable(self) -> bool:

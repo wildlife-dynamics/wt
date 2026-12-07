@@ -57,6 +57,16 @@ def mock_gcp_modules():
         yield mock_batch
 
 
+@pytest.fixture(autouse=True)
+def record_writes(monkeypatch):
+    """Keep every test off real object stores; wiring tests assert on the mock."""
+    writer = AsyncMock()
+    monkeypatch.setattr(
+        wt_invokers.cloud_batch, "write_execution_record", writer, raising=False
+    )
+    return writer
+
+
 def test_cloud_batch_invoker_initialization_without_gcp(mock_gcp_modules) -> None:
     """Test CloudBatchInvoker initialization succeeds when GCP is available."""
 
@@ -458,3 +468,38 @@ async def test_create_container_job_without_vpc_network(mock_gcp_modules) -> Non
 
     mock_gcp_modules.AllocationPolicy.NetworkInterface.assert_not_called()
     mock_gcp_modules.AllocationPolicy.NetworkPolicy.assert_not_called()
+
+
+_JOB = "projects/p/locations/us-central1/jobs/job-abc123-run-1"
+
+
+async def _dispatch(create_container_job: AsyncMock) -> None:
+    invoker = CloudBatchInvoker(matchspec=MatchSpec("test-workflow>=1.0.0"))
+    with patch.object(invoker, "_create_container_job", new=create_container_job):
+        await invoker.run(
+            workflow_run_id="run-1",
+            config_text="p: v",
+            results_url="gs://bucket/user/run",
+            execution_mode="sequential",
+            mock_io=False,
+            docker_image_uri="gcr.io/p/i:latest",
+        )
+
+
+@pytest.mark.asyncio
+async def test_run_records_the_batch_job(mock_gcp_modules, record_writes) -> None:
+    job = MagicMock()
+    job.name = _JOB
+    await _dispatch(AsyncMock(return_value=job))
+    record_writes.assert_awaited_once_with(
+        "gs://bucket/user/run", "cloud_batch_job", _JOB
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_dispatch_writes_no_record(
+    mock_gcp_modules, record_writes
+) -> None:
+    with pytest.raises(RuntimeError, match="quota"):
+        await _dispatch(AsyncMock(side_effect=RuntimeError("quota")))
+    record_writes.assert_not_awaited()
