@@ -200,3 +200,68 @@ def test_unskipped_call_has_no_skipped_attribute(spans):
     process.skipif([lambda x: x < 0]).with_tracing().set_task_instance_id("t").call(1)
     (span,) = _named(spans, "process")
     assert "skipped" not in span.attributes
+
+
+@task
+def double(x: int) -> int:
+    if x == 99:
+        raise ValueError("boom")
+    return x * 2
+
+
+@pytest.fixture
+def max_item_spans_3(monkeypatch):
+    monkeypatch.setenv("WT_TRACING__MAX_ITEM_SPANS", "3")
+
+
+@pytest.mark.usefixtures("max_item_spans_3")
+def test_map_at_threshold_keeps_item_spans(spans):
+    double.with_tracing().set_task_instance_id("t").map("x", [1, 2, 3])
+    assert len(_named(spans, "double")) == 3
+    (outer,) = _named(spans, "t")
+    assert "items.spans_suppressed" not in outer.attributes
+
+
+@pytest.mark.usefixtures("max_item_spans_3")
+def test_map_above_threshold_suppresses_item_spans(spans):
+    result = double.with_tracing().set_task_instance_id("t").map("x", [1, 2, 3, 4])
+    assert result == [2, 4, 6, 8]
+    assert _named(spans, "double") == []
+    (outer,) = _named(spans, "t")
+    attrs = outer.attributes
+    assert attrs["items.spans_suppressed"] is True
+    assert attrs["items.count"] == 4
+    assert attrs["ncalls"] == "4"
+    assert 0 <= attrs["items.duration_ms.max"] <= attrs["items.duration_ms.sum"]
+
+
+@pytest.mark.usefixtures("max_item_spans_3")
+def test_mapvalues_above_threshold_counts_skips(spans):
+    double.skipif([lambda x: x < 0]).with_tracing().set_task_instance_id("t").mapvalues(
+        "x", [("a", -1), ("b", 1), ("c", -2), ("d", 2)]
+    )
+    assert _named(spans, "double") == []
+    (outer,) = _named(spans, "t")
+    assert outer.attributes["items.count"] == 4
+    assert outer.attributes["items.skipped"] == 2
+
+
+@pytest.mark.usefixtures("max_item_spans_3")
+def test_item_error_lands_on_outer_span_and_resets_suppression(spans):
+    from opentelemetry.trace import StatusCode  # noqa: PLC0415  # optional dep
+
+    with pytest.raises(ValueError, match="boom"):
+        double.with_tracing().set_task_instance_id("t").map("x", [1, 99, 3, 4])
+    (outer,) = _named(spans, "t")
+    assert outer.status.status_code is StatusCode.ERROR
+    assert any(e.name == "exception" for e in outer.events)
+    assert outer.attributes["items.spans_suppressed"] is True
+
+    double.with_tracing().set_task_instance_id("u").call(1)
+    assert len(_named(spans, "double")) == 1
+
+
+def test_invalid_threshold_falls_back_to_default(spans, monkeypatch):
+    monkeypatch.setenv("WT_TRACING__MAX_ITEM_SPANS", "abc")
+    double.with_tracing().set_task_instance_id("t").map("x", [1, 2, 3, 4])
+    assert len(_named(spans, "double")) == 4

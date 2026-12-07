@@ -21,6 +21,7 @@ from .base import K, P, R, V, _Task
 from .executors import SyncExecutor, mapvalues_wrapper
 from .executors.python import PythonExecutor
 from .skip import SkipSentinel
+from .tracing import aggregate_item_spans
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -314,7 +315,8 @@ class SyncTask(_Task[P, R, K, V]):
             kwargs_iterable = _create_kwargs_iterable(argnames, values, _get_defaults(func))
             if span is not None:
                 span.set_attribute("ncalls", str(len(kwargs_iterable)))
-            return self.executor.map(lambda kw: func(**kw), kwargs_iterable)  # type: ignore[call-arg]
+            with aggregate_item_spans(span, len(kwargs_iterable)):
+                return self.executor.map(lambda kw: func(**kw), kwargs_iterable)  # type: ignore[call-arg]
 
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
@@ -392,7 +394,8 @@ class SyncTask(_Task[P, R, K, V]):
             )
             if span is not None:
                 span.set_attribute("ncalls", str(len(kwargs_iterable)))
-            return self.executor.map(_wrap_for_mapvalues(func), kwargs_iterable)  # type: ignore[return-value, arg-type]
+            with aggregate_item_spans(span, len(kwargs_iterable)):
+                return self.executor.map(_wrap_for_mapvalues(func), kwargs_iterable)  # type: ignore[return-value, arg-type]
 
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
