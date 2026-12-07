@@ -34,6 +34,7 @@ from rattler import MatchSpec
 from .abstract import AbstractInvoker
 from .exceptions import InvocationTimeoutError
 from .mixins import PixiUnpackMixin, UploadResultsArchiveMixin
+from .result import write_failure_result_if_missing
 from .utils import validate_environment_tar_digest, yaml_to_json
 
 
@@ -168,9 +169,14 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
         if process is None:
             raise RuntimeError("Process not started. Call run() first.")
         try:
-            return process.wait(timeout=timeout)
+            returncode = process.wait(timeout=timeout)
         except subprocess.TimeoutExpired as e:
             raise InvocationTimeoutError(error_msg or str(e)) from e
+        results_url = self.run_args.get("results_url")
+        # Ahead of _post_run, so a results archive carries the result too.
+        if returncode != 0 and results_url:
+            await write_failure_result_if_missing(results_url, returncode)
+        return returncode
 
     async def check_output(self, command: list[str], stdin: str | None = None) -> str:
         """Sandbox invocations do not support driver-side introspection."""

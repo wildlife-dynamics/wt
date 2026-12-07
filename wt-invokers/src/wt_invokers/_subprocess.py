@@ -33,6 +33,7 @@ from urllib.request import url2pathname
 
 from .abstract import AbstractInvoker
 from .exceptions import InvocationTimeoutError
+from .result import write_failure_result_if_missing
 
 LOG_TAIL_MAX_BYTES = 8192
 # Bounds the post-exit drain: a grandchild that inherited stdout and outlives the
@@ -240,6 +241,9 @@ class SubprocessInvokerBase(AbstractInvoker):
             await asyncio.to_thread(self._stop, process)
             raise
         await self._finish_drain()
+        results_url = self.run_args.get("results_url")
+        if returncode != 0 and results_url:
+            await write_failure_result_if_missing(results_url, returncode)
         return returncode
 
     def _stop(self, process: subprocess.Popen[bytes]) -> None:

@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import json
 import os
 import signal
 import sys
@@ -268,3 +269,59 @@ def test_terminate_grace_env_var_supplies_the_default(
 ) -> None:
     monkeypatch.setenv("WT_INVOKERS__SUBPROCESS__TERMINATE_GRACE_SECONDS", "30")
     assert _echo_invoker("pass", tmp_path).terminate_grace_seconds == 30.0
+
+
+# ---------------------------------------------------------------------------
+# Failure result for a child that never wrote one
+# ---------------------------------------------------------------------------
+
+
+def _result(tmp_path: Path) -> dict:
+    return json.loads((tmp_path / "results" / "result.json").read_text())
+
+
+@pytest.mark.asyncio
+async def test_a_killed_child_leaves_a_failure_result(tmp_path: Path) -> None:
+    """An OOM-killed workflow writes no result, so the invoker writes one."""
+    invoker = _echo_invoker(
+        "import os, signal; os.kill(os.getpid(), signal.SIGKILL)", tmp_path
+    )
+    await _start(invoker, tmp_path)
+
+    returncode = await invoker.wait(timeout=30)
+
+    assert returncode == -9
+    assert _result(tmp_path)["error"] == (
+        "workflow process was killed by SIGKILL (signal 9), most likely out of memory"
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_child_that_crashed_leaves_a_failure_result(tmp_path: Path) -> None:
+    invoker = _echo_invoker("import sys; sys.exit(3)", tmp_path)
+    await _start(invoker, tmp_path)
+
+    assert await invoker.wait(timeout=30) == 3
+    assert "exited with code 3" in _result(tmp_path)["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_childs_own_failure_result_is_kept(tmp_path: Path) -> None:
+    results = tmp_path / "results"
+    results.mkdir()
+    (results / "result.json").write_text('{"result": null, "error": "boom"}')
+    invoker = _echo_invoker("import sys; sys.exit(3)", tmp_path)
+    await _start(invoker, tmp_path)
+
+    await invoker.wait(timeout=30)
+
+    assert _result(tmp_path)["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_a_successful_child_gets_no_failure_result(tmp_path: Path) -> None:
+    invoker = _echo_invoker("pass", tmp_path)
+    await _start(invoker, tmp_path)
+
+    assert await invoker.wait(timeout=30) == 0
+    assert not (tmp_path / "results" / "result.json").exists()
