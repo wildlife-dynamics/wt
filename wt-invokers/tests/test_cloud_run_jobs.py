@@ -47,6 +47,14 @@ def mock_run_modules(monkeypatch: pytest.MonkeyPatch) -> Any:
     )
 
 
+@pytest.fixture(autouse=True)
+def record_writes(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    """Keep every test off real object stores; wiring tests assert on the mock."""
+    writer = AsyncMock()
+    monkeypatch.setattr(module, "write_execution_record", writer)
+    return writer
+
+
 def test_init_succeeds_when_available(mock_run_modules: Any) -> None:
     inv = CloudRunJobsSandboxInvoker(matchspec=MatchSpec("w>=1.0.0"))
     assert inv.matchspec.name.normalized == "w"
@@ -485,3 +493,67 @@ async def test_run_missing_digest_kwarg_raises(mock_run_modules: Any) -> None:
             job_name="j",
             project_id="p",
         )
+
+
+_EXEC = "projects/my-proj/locations/us-central1/jobs/sandbox-job/executions/sandbox-job-8l97m"
+
+
+async def _dispatch(fake_client: Any, **overrides: Any) -> None:
+    kwargs: dict[str, Any] = {
+        "workflow_run_id": "run-1",
+        "config_text": "k: v",
+        "results_url": "gs://bucket/user/run",
+        "execution_mode": "sequential",
+        "mock_io": False,
+        "environment_tar_url": "https://x/env.tar",
+        "environment_tar_digest": _VALID_DIGEST,
+        "skip_results_archive_upload": True,
+        "job_name": "sandbox-job",
+        "project_id": "my-proj",
+    } | overrides
+    with patch("wt_invokers.cloud_run_jobs.JobsAsyncClient", return_value=fake_client):
+        inv = CloudRunJobsSandboxInvoker(matchspec=MatchSpec("my-wf>=1.0.0"))
+        await inv.run(**kwargs)
+
+
+def _client_starting(execution: str) -> MagicMock:
+    op = MagicMock()
+    op.metadata.name = execution
+    fake_client = MagicMock()
+    fake_client.get_job = AsyncMock()
+    fake_client.run_job = AsyncMock(return_value=op)
+    return fake_client
+
+
+@pytest.mark.asyncio
+async def test_run_records_the_execution_beside_the_results(
+    mock_run_modules: Any, record_writes: AsyncMock
+) -> None:
+    await _dispatch(_client_starting(_EXEC))
+    record_writes.assert_awaited_once_with(
+        "gs://bucket/user/run", "cloud_run_job_execution", _EXEC
+    )
+
+
+@pytest.mark.asyncio
+async def test_archive_upload_mode_records_nothing(
+    mock_run_modules: Any, record_writes: AsyncMock
+) -> None:
+    await _dispatch(
+        _client_starting(_EXEC),
+        results_url="file:///results",
+        results_upload_url="https://x/out",
+        skip_results_archive_upload=False,
+    )
+    record_writes.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_failed_dispatch_writes_no_record(
+    mock_run_modules: Any, record_writes: AsyncMock
+) -> None:
+    fake_client = _client_starting(_EXEC)
+    fake_client.run_job = AsyncMock(side_effect=RuntimeError("quota"))
+    with pytest.raises(RuntimeError, match="quota"):
+        await _dispatch(fake_client)
+    record_writes.assert_not_awaited()

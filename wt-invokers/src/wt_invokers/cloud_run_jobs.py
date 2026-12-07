@@ -25,6 +25,7 @@ except ImportError:
     CLOUD_RUN_AVAILABLE = False
 
 from .abstract import AbstractInvoker
+from .execution import CLOUD_RUN_JOB_EXECUTION, write_execution_record
 from .utils import validate_environment_tar_digest, yaml_to_json
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,9 @@ class CloudRunJobsSandboxInvoker(AbstractInvoker):
         timeout: float | None = None,  # noqa: ASYNC109  # remote execution deadline sent to Cloud Run, not a local await deadline
     ) -> None:
         """Trigger a new execution of the pre-deployed Cloud Run Job.
+
+        When ``skip_results_archive_upload`` is set, also writes
+        ``execution.json`` naming the started execution beside ``results_url``.
 
         Args:
             workflow_run_id: Unique identifier for this workflow run.
@@ -239,3 +243,8 @@ class CloudRunJobsSandboxInvoker(AbstractInvoker):
             execution_id,
             execution_resource,
         )
+        # Otherwise results_url is a staging path inside the job's container.
+        if skip_results_archive_upload:
+            await write_execution_record(
+                results_url, CLOUD_RUN_JOB_EXECUTION, execution_resource
+            )
