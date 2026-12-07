@@ -6,6 +6,7 @@ various exporters including console and Google Cloud Trace.
 Note: This is adapted from https://github.com/PADAS/cdip-routing.
 """
 
+import logging
 import os
 import warnings
 from pathlib import Path
@@ -13,8 +14,8 @@ from typing import Literal
 
 try:
     from opentelemetry import context, propagate, trace
-    from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
     from opentelemetry.propagate import set_global_textmap
+    from opentelemetry.propagators.composite import CompositePropagator
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
     from opentelemetry.sdk.trace.export import (
@@ -27,6 +28,24 @@ try:
     TRACING_AVAILABLE = True
 except ImportError:
     TRACING_AVAILABLE = False
+
+try:
+    from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
+
+    HAS_GCP_EXPORTER = True
+except ImportError:
+    CloudTraceSpanExporter = None  # type: ignore[misc,assignment,unused-ignore]
+    HAS_GCP_EXPORTER = False
+
+try:
+    from opentelemetry.propagators.cloud_trace_propagator import CloudTraceFormatPropagator
+
+    HAS_GCP_PROPAGATOR = True
+except ImportError:
+    CloudTraceFormatPropagator = None  # type: ignore[misc,assignment,unused-ignore]
+    HAS_GCP_PROPAGATOR = False
+
+logger = logging.getLogger(__name__)
 
 OtelExporterChoice = Literal["console", "gcp"]
 """Type for OpenTelemetry exporter choices."""
@@ -96,11 +115,14 @@ def configure_tracer(
         exporter: Type of exporter to use ("console" or "gcp")
         exporter_kws: Additional kwargs for the exporter
 
+    Tracing never fails a run: if ``exporter`` names one whose dependencies are
+    missing, a WARNING is logged and no provider is installed.
+
     Raises:
         ValueError: If an unknown exporter type is specified
 
     Warns:
-        UserWarning: If tracing dependencies are not installed (tracing is silently disabled)
+        UserWarning: If tracing dependencies are not installed and no exporter was requested
 
     Examples:
         >>> # Configure with console exporter to stdout
@@ -111,10 +133,25 @@ def configure_tracer(
         >>> configure_tracer("my-service", "1.0.0", "console", kws)
     """
     if not TRACING_AVAILABLE:
+        if exporter:
+            logger.warning(
+                "Tracing exporter %r requested but opentelemetry-sdk is not installed; "
+                "running without tracing. Install wt-task[gcp] or wt-task-gcp "
+                "(a compiled workflow: recompile with `wt-compiler compile --variant=gcp`).",
+                exporter,
+            )
+            return
         warnings.warn(
             "OpenTelemetry dependencies not installed. Tracing is disabled. "
             "Install with: pip install wt-task[gcp]",
             stacklevel=2,
+        )
+        return
+    if exporter == "gcp" and not HAS_GCP_EXPORTER:
+        logger.warning(
+            "Tracing exporter 'gcp' requested but opentelemetry-exporter-gcp-trace is not "
+            "installed; running without tracing. Depend on wt-task-gcp, e.g. recompile "
+            "with `wt-compiler compile --variant=gcp`."
         )
         return
 
@@ -170,7 +207,7 @@ def build_context_headers() -> TraceContextHeaders:
         )
 
     headers: TraceContextHeaders = TraceContextHeaders()
-    propagate.inject(headers)
+    _W3C_PROPAGATOR.inject(headers)
     return headers
 
 
@@ -207,6 +244,12 @@ def attach_context(traceparent: str, tracestate: str | None = None) -> None:
     context.attach(ctx)
 
 
-# uses the default W3C Trace Context propagator, i.e. `traceparent` header
 if TRACING_AVAILABLE:
-    set_global_textmap(TraceContextTextMapPropagator())
+    # Child env carries W3C only; a hyphenated x-cloud-trace-context can't be an env var name.
+    _W3C_PROPAGATOR = TraceContextTextMapPropagator()
+    # W3C last so `traceparent` wins when both headers are present.
+    set_global_textmap(
+        CompositePropagator([CloudTraceFormatPropagator(), _W3C_PROPAGATOR])
+        if HAS_GCP_PROPAGATOR
+        else _W3C_PROPAGATOR
+    )

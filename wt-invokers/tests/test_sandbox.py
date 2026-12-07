@@ -260,8 +260,9 @@ async def test_wait_returns_exit_code(tmp_path: Path) -> None:
 @pytest.mark.asyncio
 async def test_wait_timeout_raises(tmp_path: Path) -> None:
     inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    inv.terminate_grace_seconds = 0.01
     mock_proc = MagicMock()
-    mock_proc.wait.side_effect = subprocess.TimeoutExpired(cmd="x", timeout=1)
+    mock_proc.wait.side_effect = [subprocess.TimeoutExpired(cmd="x", timeout=1), -15]
     inv._is_running = True
     inv.run_state["process"] = mock_proc
     results_dir = tmp_path / "r"
@@ -950,3 +951,52 @@ async def test_without_obstore_a_remote_results_url_keeps_the_exit_code(
 
     assert exit_code == -9
     assert any("SIGKILL" in r.getMessage() for r in caplog.records)
+
+
+def _timed_out_invoker(tmp_path: Path, process: Any) -> SandboxInvoker:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    inv.terminate_grace_seconds = 0.01
+    inv.run_state["process"] = process
+    return inv
+
+
+@pytest.mark.asyncio
+async def test_wait_timeout_terminates_then_raises(tmp_path: Path) -> None:
+    proc = MagicMock()
+    proc.wait.side_effect = [subprocess.TimeoutExpired(cmd="x", timeout=1), -15]
+    inv = _timed_out_invoker(tmp_path, proc)
+    with pytest.raises(InvocationTimeoutError):
+        await inv._wait(timeout=1.0)
+    proc.terminate.assert_called_once()
+    proc.kill.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_wait_timeout_kills_after_grace(tmp_path: Path) -> None:
+    proc = MagicMock()
+    proc.wait.side_effect = [
+        subprocess.TimeoutExpired(cmd="x", timeout=1),
+        subprocess.TimeoutExpired(cmd="x", timeout=0.01),
+        -9,
+    ]
+    inv = _timed_out_invoker(tmp_path, proc)
+    with pytest.raises(InvocationTimeoutError):
+        await inv._wait(timeout=1.0)
+    proc.terminate.assert_called_once()
+    proc.kill.assert_called_once()
+    assert proc.wait.call_args_list[-1] == ((),)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX signals")
+@pytest.mark.asyncio
+async def test_wait_timeout_stops_a_real_child(tmp_path: Path) -> None:
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])  # noqa: ASYNC220  # the invoker under test owns a blocking Popen
+    try:
+        inv = _timed_out_invoker(tmp_path, proc)
+        with pytest.raises(InvocationTimeoutError):
+            await inv._wait(timeout=0.2)
+        assert proc.poll() is not None
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

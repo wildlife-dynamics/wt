@@ -117,7 +117,7 @@ def test_configure_tracer_with_unknown_exporter_raises():
 
 def test_build_context_headers():
     """Test building trace context headers from current context."""
-    with patch("wt_runner.tracing.propagate.inject") as mock_inject:
+    with patch("wt_runner.tracing._W3C_PROPAGATOR.inject") as mock_inject:
 
         def inject_side_effect(headers):
             headers["traceparent"] = "00-test-trace-id-span-id-01"
@@ -164,3 +164,47 @@ def test_attach_context_with_traceparent_and_tracestate():
             }
         )
         mock_attach.assert_called_once_with(mock_ctx)
+
+
+_CLOUD_TRACE_HEADER = "105445aa7843bc8bf206b12000100000/1;o=1"
+
+
+def test_global_propagator_reads_cloud_trace_header():
+    pytest.importorskip("opentelemetry.propagators.cloud_trace_propagator")
+    from opentelemetry import propagate, trace  # noqa: PLC0415  # optional dep
+
+    import wt_runner.tracing  # noqa: F401, PLC0415  # installs the global textmap
+
+    ctx = propagate.extract({"x-cloud-trace-context": _CLOUD_TRACE_HEADER})
+    assert trace.get_current_span(ctx).get_span_context().trace_id == int(
+        "105445aa7843bc8bf206b12000100000", 16
+    )
+
+
+def test_traceparent_wins_over_cloud_trace_header():
+    pytest.importorskip("opentelemetry.propagators.cloud_trace_propagator")
+    from opentelemetry import propagate, trace  # noqa: PLC0415  # optional dep
+
+    import wt_runner.tracing  # noqa: F401, PLC0415  # installs the global textmap
+
+    ctx = propagate.extract(
+        {
+            "x-cloud-trace-context": _CLOUD_TRACE_HEADER,
+            "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        }
+    )
+    assert trace.get_current_span(ctx).get_span_context().trace_id == int(
+        "0af7651916cd43dd8448eb211c80319c", 16
+    )
+
+
+def test_build_context_headers_is_w3c_only():
+    pytest.importorskip("opentelemetry.propagators.cloud_trace_propagator")
+    from opentelemetry.sdk.trace import TracerProvider  # noqa: PLC0415  # optional dep
+
+    from wt_runner.tracing import build_context_headers  # noqa: PLC0415  # optional dep
+
+    with TracerProvider().get_tracer("t").start_as_current_span("s"):
+        headers = build_context_headers()
+    assert set(headers) <= {"traceparent", "tracestate"}
+    assert "traceparent" in headers

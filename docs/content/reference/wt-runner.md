@@ -168,15 +168,48 @@ Traces propagate through the execution chain using W3C trace context headers:
 HTTP request → wt-runner → workflow subprocess → wt-task
 ```
 
+When `opentelemetry-propagator-gcp` is installed (it ships with `wt-runner-gcp`
+and `wt-task-gcp`), the global propagator also extracts Google's
+`X-Cloud-Trace-Context`; if both it and `traceparent` are present,
+`traceparent` wins. Context handed to the workflow subprocess is always W3C,
+since a hyphenated header name can't be an env var.
+
+### Span attributes
+
+The `run-endpoint` and `run-from-pubsub-endpoint` spans, and the workflow's
+`{release}.cli` span, record which data connections the run uses, read from
+the `ECOSCOPE_WORKFLOWS__CONNECTIONS__*` env vars. Credential values are never
+read; only the warehouse flags' values are. The runner spans see only the
+request's connection env vars, while the `.cli` span also sees the process
+env, so a runner-level `USE_EARTHRANGER_WAREHOUSE_API` shows up only on `.cli`,
+and only for invokers that run the CLI with this process's env (local and
+sandbox). Cloud Run Jobs forward only the request's env, and Cloud Batch the
+request's env plus `WT_*` vars.
+
+| Attribute | Example | Description |
+|-----------|---------|-------------|
+| `data_source.providers` | `earthranger:MEP-DEV,earthengine:poc` | `type:name` of each connection |
+| `data_source.earthranger_providers` | `MEP-DEV:warehouse` | Whether each EarthRanger connection reads from the warehouse or the API, from its `USE_WAREHOUSE` flag or the global `USE_EARTHRANGER_WAREHOUSE_API`; connections with neither are left out |
+
 ### Span flushing in the workflow process
 
 The generated workflow CLI flushes its tracer provider when the run ends,
 including when it fails or receives SIGTERM, with a 5-second flush timeout.
 Without this, spans still buffered by the batch processor, and the run's
 still-open root span (`{release}.cli`), are lost whenever the process is
-stopped. The local invokers send SIGTERM before SIGKILL with a 10-second grace
-window, which leaves room for the flush. A SIGKILL can't be caught, so a run
-killed outright still loses its unflushed spans.
+stopped. On timeout, the local invokers and `SandboxInvoker` send SIGTERM
+before SIGKILL with a 10-second grace window
+(`WT_INVOKERS__SUBPROCESS__TERMINATE_GRACE_SECONDS`), which leaves room for
+the flush. A SIGKILL can't be caught, so a run killed outright still loses its
+unflushed spans.
+
+---
+
+## Logging
+
+On startup the runner sends INFO and above to stdout. On Cloud Run (`K_SERVICE`
+set) with `wt-runner-gcp` installed, it sends them to Cloud Logging instead, as
+structured entries joined to the active span's trace.
 
 ---
 

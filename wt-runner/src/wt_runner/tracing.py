@@ -9,6 +9,7 @@ from typing import Any, Literal, TypedDict
 
 from opentelemetry import context, propagate, trace
 from opentelemetry.propagate import set_global_textmap
+from opentelemetry.propagators.composite import CompositePropagator
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import (
@@ -28,6 +29,14 @@ try:
 except ImportError:
     CloudTraceSpanExporter = None  # type: ignore[misc,assignment,unused-ignore]
     HAS_GCP_EXPORTER = False
+
+try:
+    from opentelemetry.propagators.cloud_trace_propagator import CloudTraceFormatPropagator
+
+    HAS_GCP_PROPAGATOR = True
+except ImportError:
+    CloudTraceFormatPropagator = None  # type: ignore[misc,assignment,unused-ignore]
+    HAS_GCP_PROPAGATOR = False
 
 OtelExporterChoice = Literal["console", "gcp"]
 OTelConsoleExporterDst = Literal["stdout", "file"]
@@ -142,7 +151,7 @@ def build_context_headers() -> TraceContextHeaders:
         Dictionary containing traceparent and optionally tracestate headers
     """
     headers: TraceContextHeaders = {}
-    propagate.inject(headers)
+    _W3C_PROPAGATOR.inject(headers)
     return headers
 
 
@@ -160,5 +169,11 @@ def attach_context(traceparent: str, tracestate: str | None = None) -> None:
     context.attach(ctx)
 
 
-# uses the default W3C Trace Context propagator, i.e. `traceparent` header
-set_global_textmap(TraceContextTextMapPropagator())
+# Child env carries W3C only; a hyphenated x-cloud-trace-context can't be an env var name.
+_W3C_PROPAGATOR = TraceContextTextMapPropagator()
+# W3C last so `traceparent` wins when both headers are present.
+set_global_textmap(
+    CompositePropagator([CloudTraceFormatPropagator(), _W3C_PROPAGATOR])
+    if HAS_GCP_PROPAGATOR
+    else _W3C_PROPAGATOR
+)

@@ -181,7 +181,8 @@ class _Task(Generic[P, R, K, V]):
         """Return a new Task with OpenTelemetry tracing enabled.
 
         This method wraps the function invocation with the `with_tracing`
-        decorator, which creates a tracing span for the function call.
+        decorator, which creates a tracing span for the function call. Apply it
+        after `.skipif()` so skipped calls are traced and labelled `skipped`.
 
         Returns:
             New task with tracing enabled

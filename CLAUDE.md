@@ -35,13 +35,13 @@ wt-contracts (foundation - shared type contracts)
 
 #### GCP Metapackages
 
-These are dependency-only metapackages (empty `__init__.py`) that bundle a core package with its GCP-specific dependencies for convenient installation.
+These are dependency-only metapackages (empty `__init__.py`) that bundle a core package with its GCP-specific dependencies for convenient installation. The exception is wt-runner-gcp, which also ships `logging_setup.py`: `wt_runner.app` imports it when present to send logs to Cloud Logging.
 
 | Metapackage | Bundles | GCP Dependencies |
 |-------------|---------|------------------|
-| **wt-task-gcp** | wt-task | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-gcp-trace` |
+| **wt-task-gcp** | wt-task | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-gcp-trace`, `opentelemetry-propagator-gcp` |
 | **wt-invokers-gcp** | wt-invokers | `google-cloud-batch`, `google-auth` |
-| **wt-runner-gcp** | wt-runner + wt-invokers-gcp | `opentelemetry-sdk`, `opentelemetry-exporter-gcp-trace`, `gcloud-aio-pubsub`, `ecoscope-eda-core` |
+| **wt-runner-gcp** | wt-runner + wt-invokers-gcp | `opentelemetry-sdk`, `opentelemetry-exporter-gcp-trace`, `opentelemetry-propagator-gcp`, `gcloud-aio-pubsub`, `ecoscope-eda-core`, `google-cloud-logging` |
 
 The core packages also expose the same GCP dependencies as optional extras (e.g., `pip install wt-invokers[gcp]`). The primary purpose of the metapackages is to provide a distinct `pyproject.toml` for building separate conda package variants via pixi — conda does not support extras/optional-dependencies, so each variant needs its own package. In the pip/uv context, the metapackages also serve as a convenience alternative to extras syntax.
 
@@ -58,7 +58,7 @@ Each package is at the repository root. Core packages follow this structure:
 └── README.md
 ```
 
-GCP metapackages are minimal — they contain only a `pyproject.toml` declaring dependencies:
+GCP metapackages are minimal — they contain only a `pyproject.toml` declaring dependencies (wt-runner-gcp also has `logging_setup.py` and tests):
 ```
 <package-name>-gcp/        # e.g., wt-invokers-gcp/
 ├── src/<package_name>_gcp/

@@ -5,6 +5,7 @@ import importlib
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from ecoscope_eda_core.messages.commands import RunWorkflow, RunWorkflowParams
@@ -176,3 +177,27 @@ def test_an_invokers_failure_result_survives_the_endpoints_own(
     assert body["status"] == "error"
     result = json.loads((results_dir / "result.json").read_text())
     assert "most likely out of memory" in result["error"]
+
+
+def test_pubsub_span_records_providers_not_secrets(
+    invoker: FakeInvoker, results_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = "ECOSCOPE_WORKFLOWS__CONNECTIONS__EARTHRANGER__MEP-DEV"
+    get_tracer = MagicMock()
+    monkeypatch.setattr(app_module.otel_trace, "get_tracer", get_tracer)
+    push(
+        results_dir,
+        data_connections_env_vars={
+            f"{conn}__TOKEN": "s3cret",
+            f"{conn}__USE_WAREHOUSE": "false",
+        },
+    )
+    (call,) = [
+        c
+        for c in get_tracer.return_value.start_as_current_span.call_args_list
+        if c.args[0] == "run-from-pubsub-endpoint"
+    ]
+    attributes = call.kwargs["attributes"]
+    assert attributes["data_source.providers"] == "earthranger:MEP-DEV"
+    assert attributes["data_source.earthranger_providers"] == "MEP-DEV:api"
+    assert not any("s3cret" in str(v) for v in attributes.values())
