@@ -181,7 +181,10 @@ The `run-endpoint` and `run-from-pubsub-endpoint` spans, and the workflow's
 the `ECOSCOPE_WORKFLOWS__CONNECTIONS__*` env vars. Credential values are never
 read; only the warehouse flags' values are. The runner spans see only the
 request's connection env vars, while the `.cli` span also sees the process
-env, so a runner-level `USE_EARTHRANGER_WAREHOUSE_API` shows up only on `.cli`.
+env, so a runner-level `USE_EARTHRANGER_WAREHOUSE_API` shows up only on `.cli`,
+and only for invokers that run the CLI with this process's env (local and
+sandbox). Cloud Run Jobs forward only the request's env, and Cloud Batch the
+request's env plus `WT_*` vars.
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|
