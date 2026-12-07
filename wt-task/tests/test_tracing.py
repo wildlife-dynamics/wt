@@ -116,3 +116,61 @@ def test_no_exporter_without_sdk_still_only_warns():
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "ok"
     assert "Tracing is disabled" in proc.stderr
+
+
+_CLOUD_TRACE_HEADER = "105445aa7843bc8bf206b12000100000/1;o=1"
+
+
+def test_global_propagator_reads_cloud_trace_header():
+    pytest.importorskip("opentelemetry.propagators.cloud_trace_propagator")
+    from opentelemetry import propagate, trace  # noqa: PLC0415  # optional dep
+
+    import wt_task.tracing._config  # noqa: F401, PLC0415  # installs the global textmap
+
+    ctx = propagate.extract({"x-cloud-trace-context": _CLOUD_TRACE_HEADER})
+    assert trace.get_current_span(ctx).get_span_context().trace_id == int(
+        "105445aa7843bc8bf206b12000100000", 16
+    )
+
+
+def test_traceparent_wins_over_cloud_trace_header():
+    pytest.importorskip("opentelemetry.propagators.cloud_trace_propagator")
+    from opentelemetry import propagate, trace  # noqa: PLC0415  # optional dep
+
+    import wt_task.tracing._config  # noqa: F401, PLC0415  # installs the global textmap
+
+    ctx = propagate.extract(
+        {
+            "x-cloud-trace-context": _CLOUD_TRACE_HEADER,
+            "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+        }
+    )
+    assert trace.get_current_span(ctx).get_span_context().trace_id == int(
+        "0af7651916cd43dd8448eb211c80319c", 16
+    )
+
+
+def test_build_context_headers_is_w3c_only():
+    pytest.importorskip("opentelemetry.propagators.cloud_trace_propagator")
+    from opentelemetry.sdk.trace import TracerProvider  # noqa: PLC0415  # optional dep
+
+    from wt_task.tracing._config import build_context_headers  # noqa: PLC0415  # optional dep
+
+    with TracerProvider().get_tracer("t").start_as_current_span("s"):
+        headers = build_context_headers()
+    assert set(headers) <= {"traceparent", "tracestate"}
+    assert "traceparent" in headers
+
+
+def test_w3c_only_without_gcp_propagator():
+    pytest.importorskip("opentelemetry.sdk")
+    proc = _run_isolated(
+        """
+        from opentelemetry import propagate
+        import wt_task.tracing._config
+        print(sorted(propagate.get_global_textmap().fields))
+        """,
+        "opentelemetry.propagators.cloud_trace_propagator",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "['traceparent', 'tracestate']"

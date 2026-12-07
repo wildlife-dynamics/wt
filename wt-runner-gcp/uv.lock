@@ -666,6 +666,18 @@ wheels = [
 ]
 
 [[package]]
+name = "opentelemetry-propagator-gcp"
+version = "1.15.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "opentelemetry-api" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/24/42/56047a7254dce3c689fd2514736370d360071614fd40d0c9af3538013dce/opentelemetry_propagator_gcp-1.15.0.tar.gz", hash = "sha256:b5066851d55be13344985c895ea5f07809226c21de821d864e7ce60602487663", size = 10793, upload-time = "2026-08-19T21:44:13.763Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d8/8b/19c51e18a8bb4f0ff2969cb3c2e56416a54c433cef0cf865d078199a5355/opentelemetry_propagator_gcp-1.15.0-py3-none-any.whl", hash = "sha256:130a6d6b6d75a21e3b4239a115836271a12df9a53342e9d27fde4f9853fb67c0", size = 9650, upload-time = "2026-08-19T21:44:10.489Z" },
+]
+
+[[package]]
 name = "opentelemetry-resourcedetector-gcp"
 version = "1.12.0a0"
 source = { registry = "https://pypi.org/simple" }
@@ -1205,6 +1217,7 @@ requires-dist = [
     { name = "obstore", specifier = ">=0.6.0" },
     { name = "opentelemetry-api", specifier = ">=1.0.0" },
     { name = "opentelemetry-exporter-gcp-trace", marker = "extra == 'gcp'", specifier = ">=1.9.0,<2" },
+    { name = "opentelemetry-propagator-gcp", marker = "extra == 'gcp'", specifier = ">=1.9.0,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.0.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'gcp'", specifier = ">=1.37.0,<2" },
     { name = "py-rattler", specifier = ">=0.8.0" },
@@ -1235,6 +1248,7 @@ dependencies = [
     { name = "ecoscope-eda-core" },
     { name = "gcloud-aio-pubsub" },
     { name = "opentelemetry-exporter-gcp-trace" },
+    { name = "opentelemetry-propagator-gcp" },
     { name = "opentelemetry-sdk" },
     { name = "pydantic" },
     { name = "stamina" },
@@ -1254,6 +1268,7 @@ requires-dist = [
     { name = "ecoscope-eda-core", git = "https://github.com/wildlife-dynamics/ecoscope-eda-core.git" },
     { name = "gcloud-aio-pubsub", specifier = ">=6.1.0,<7" },
     { name = "opentelemetry-exporter-gcp-trace", specifier = ">=1.9.0,<2" },
+    { name = "opentelemetry-propagator-gcp", specifier = ">=1.9.0,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.37.0,<2" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "stamina", specifier = ">=25.1.0,<26" },

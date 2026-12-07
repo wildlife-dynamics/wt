@@ -16,6 +16,7 @@ dependencies = [
     "ecoscope-eda-core @ git+https://github.com/wildlife-dynamics/ecoscope-eda-core.git",
     "opentelemetry-sdk>=1.37.0,<2",
     "opentelemetry-exporter-gcp-trace>=1.9.0,<2",
+    "opentelemetry-propagator-gcp>=1.9.0,<2",
     "wt-invokers-gcp>=0.7.1,<1.0.0",
     # bundling ecoscope-eda-core dependencies, this can be removed following
     # fix for https://github.com/wildlife-dynamics/ecoscope-eda-core/issues/14
@@ -130,6 +131,7 @@ wt-runner = ">=0.3.4,<1.0.0"
 ecoscope-eda-core = ">=0.2.0"
 opentelemetry-sdk = ">=1.37.0,<2"
 opentelemetry-exporter-gcp-trace = ">=1.9.0,<2"
+opentelemetry-propagator-gcp = ">=1.9.0,<2"
 wt-invokers-gcp = ">=0.7.1,<1.0.0"
 # bundling ecoscope-eda-core dependencies, this can be removed following
 # fix for https://github.com/wildlife-dynamics/ecoscope-eda-core/issues/14
