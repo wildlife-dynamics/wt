@@ -825,6 +825,40 @@ async def test_a_failed_result_write_does_not_hide_the_exit_code(
 
 
 @pytest.mark.asyncio
+async def test_an_existing_local_result_is_not_overwritten(tmp_path: Path) -> None:
+    """The existence check is stubbed so the local write itself has to refuse."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+    (results_dir / "result.json").write_text('{"result": null, "error": "boom"}')
+
+    with patch("wt_invokers.result._result_exists", return_value=False):
+        exit_code = await _wait_with_returncode(inv, f"file://{results_dir}", 1)
+
+    assert exit_code == 1
+    assert _read_result(results_dir)["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_result_check_does_not_hide_the_exit_code(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+
+    with (
+        patch(
+            "wt_invokers.result._result_exists",
+            side_effect=PermissionError("results dir unreadable"),
+        ),
+        caplog.at_level(logging.ERROR, logger="wt_invokers.result"),
+    ):
+        exit_code = await _wait_with_returncode(inv, f"file://{tmp_path}/results", -9)
+
+    assert exit_code == -9
+    assert "results dir unreadable" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_an_object_store_results_url_gets_the_failure_result(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

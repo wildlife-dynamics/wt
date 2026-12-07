@@ -92,7 +92,11 @@ async def _put_result(results_url: str, payload: bytes) -> None:
     local = _local_results_dir(results_url)
     if local is not None:
         local.mkdir(parents=True, exist_ok=True)
-        (local / RESULT_FILENAME).write_bytes(payload)
+        with (
+            contextlib.suppress(FileExistsError),
+            (local / RESULT_FILENAME).open("xb") as f,
+        ):
+            f.write(payload)
         return
     import obstore  # noqa: PLC0415  # optional: only object-store URLs need it
     import obstore.exceptions  # noqa: PLC0415
@@ -114,7 +118,17 @@ async def write_failure_result_if_missing(results_url: str, returncode: int) -> 
     Best-effort: the caller still needs the process's exit code, so nothing
     raised along the way may escape.
     """
-    if await _result_exists(results_url):
+    try:
+        if await _result_exists(results_url):
+            return
+    except Exception:
+        # An unreadable location gets no guess written on top of it.
+        logger.exception(
+            "%s; failed to check for %s at %s",
+            describe_exit(returncode),
+            RESULT_FILENAME,
+            results_url,
+        )
         return
     message = describe_exit(returncode)
     # Logged before the write, so the container log carries the reason even when
