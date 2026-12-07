@@ -6,6 +6,8 @@ import textwrap
 
 import pytest
 
+from wt_task import task
+
 
 def test_tracing_available_with_gcp_extra():
     """TRACING_AVAILABLE is True when gcp extra is installed."""
@@ -174,3 +176,27 @@ def test_w3c_only_without_gcp_propagator():
     )
     assert proc.returncode == 0, proc.stderr
     assert proc.stdout.strip() == "['traceparent', 'tracestate']"
+
+
+def _named(spans, name):
+    return [s for s in spans.get_finished_spans() if s.name == name]
+
+
+def test_skipped_call_has_inner_span_marked_skipped(spans):
+    @task
+    def process(x: int) -> int:
+        return x
+
+    process.skipif([lambda x: x < 0]).with_tracing().set_task_instance_id("t").call(-1)
+    (span,) = _named(spans, "process")
+    assert span.attributes["skipped"] is True
+
+
+def test_unskipped_call_has_no_skipped_attribute(spans):
+    @task
+    def process(x: int) -> int:
+        return x
+
+    process.skipif([lambda x: x < 0]).with_tracing().set_task_instance_id("t").call(1)
+    (span,) = _named(spans, "process")
+    assert "skipped" not in span.attributes

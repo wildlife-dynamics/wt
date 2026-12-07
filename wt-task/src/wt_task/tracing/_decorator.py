@@ -8,6 +8,8 @@ from collections.abc import Callable
 from functools import wraps
 from typing import Any, TypeVar
 
+from wt_task.skip import SkipSentinel
+
 try:
     from opentelemetry.trace import get_tracer
 
@@ -52,7 +54,10 @@ def with_tracing(func: F) -> F:
                 "func.__module__": func.__module__,
                 "func.__name__": func.__name__,
             },
-        ):
-            return func(*args, **kwargs)
+        ) as span:
+            result = func(*args, **kwargs)
+            if isinstance(result, SkipSentinel):
+                span.set_attribute("skipped", True)
+            return result
 
     return wrapper  # type: ignore[return-value]
