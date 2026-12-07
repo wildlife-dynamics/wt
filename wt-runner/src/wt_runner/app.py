@@ -5,6 +5,7 @@ import binascii
 import json
 import logging
 import os
+import sys
 import traceback
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
@@ -75,6 +76,13 @@ except ImportError:
     RunWorkflow = None
     RunWorkflowParams = None
     ecoscope_get_results_json = None
+
+try:
+    from wt_runner_gcp.logging_setup import (  # type: ignore[import-not-found,unused-ignore]
+        configure_logging as configure_gcp_logging,
+    )
+except ImportError:
+    configure_gcp_logging = None
 
 import obstore
 from obstore.exceptions import AlreadyExistsError
@@ -228,16 +236,28 @@ class SpanAttributes:
         }
 
 
+def configure_logging() -> None:
+    """Send INFO and above to Cloud Logging on Cloud Run, otherwise to stdout."""
+    if configure_gcp_logging is not None and configure_gcp_logging():
+        return
+    logging.basicConfig(
+        level=logging.INFO,
+        stream=sys.stdout,
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """FastAPI lifespan context manager for startup/shutdown.
 
-    Configures OpenTelemetry tracer on startup.
+    Configures logging and the OpenTelemetry tracer on startup.
 
     Args:
         app: FastAPI application instance
     """
     # on app startup
+    configure_logging()
     otel_exporter_kws: dict[str, Any] = {}
     otel_exporter = get_otel_exporter()
     if otel_exporter == "console" and get_otel_console_exporter_dst() == "file":

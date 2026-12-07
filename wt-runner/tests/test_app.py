@@ -1,7 +1,9 @@
 """Tests for FastAPI application endpoints."""
 
 import base64
+import importlib
 import json
+import logging
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -24,6 +26,9 @@ from wt_runner.app import (
     resolve_results_url,
     upload_error_to_gcs,
 )
+
+# `wt_runner.app` is shadowed by the FastAPI instance re-exported from the package.
+app_module = importlib.import_module("wt_runner.app")
 
 
 @pytest.fixture
@@ -457,3 +462,32 @@ def test_run_passes_timeout_to_invoker(client):
     response = _post_run(client, invoker, query="&timeout=300")
     assert response.status_code == 202, response.text
     assert invoker.run_calls[0]["timeout"] == 300
+
+
+@pytest.fixture
+def root_logger():
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    try:
+        yield root
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+
+
+def test_configure_logging_without_gcp_logs_info_to_stdout(root_logger, capsys, monkeypatch):
+    monkeypatch.setattr(app_module, "configure_gcp_logging", None)
+    # pytest adds its capture handlers in the call phase, which would make basicConfig a no-op.
+    root_logger.handlers.clear()
+    app_module.configure_logging()
+    logging.info("Skipping redelivered run %s", "r1")  # noqa: LOG015  # the root logger is under test
+    assert "Skipping redelivered run r1" in capsys.readouterr().out
+    assert root_logger.level == logging.INFO
+
+
+def test_lifespan_configures_logging(monkeypatch):
+    configure_logging = MagicMock()
+    monkeypatch.setattr(app_module, "configure_logging", configure_logging)
+    with TestClient(app):
+        pass
+    configure_logging.assert_called_once()
