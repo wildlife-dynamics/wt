@@ -9,9 +9,12 @@ with all external calls mocked.
 from __future__ import annotations
 
 import hashlib
+import json
+import logging
 import os
 import subprocess
 import sys
+import tarfile
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -698,3 +701,252 @@ def test_cli_main_skip_upload_happy_path(tmp_path: Path) -> None:
     assert exit_code == 0
     assert called["run_kwargs"]["skip_results_archive_upload"] is True
     assert called["run_kwargs"]["results_upload_url"] is None
+
+
+# ---------------------------------------------------------------------------
+# Failure result.json for a workflow that never wrote one
+# ---------------------------------------------------------------------------
+
+
+async def _wait_with_returncode(
+    inv: SandboxInvoker, results_url: str, returncode: int
+) -> int:
+    """Drive ``_wait`` with a process that has already exited with *returncode*."""
+    mock_proc = MagicMock()
+    mock_proc.wait.return_value = returncode
+    inv.run_state["process"] = mock_proc
+    inv._run_args["results_url"] = results_url
+    return await inv._wait()
+
+
+def _read_result(results_dir: Path) -> dict[str, Any]:
+    return json.loads((results_dir / "result.json").read_text())
+
+
+@pytest.mark.asyncio
+async def test_a_sigkilled_workflow_gets_a_failure_result(tmp_path: Path) -> None:
+    """A SIGKILLed child writes no result, so the proxy writes one naming OOM."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    exit_code = await _wait_with_returncode(inv, f"file://{results_dir}", -9)
+
+    assert exit_code == -9
+    result = _read_result(results_dir)
+    assert result["result"] is None
+    assert result["error"] == (
+        "workflow process was killed by SIGKILL (signal 9), most likely out of memory"
+    )
+    assert result["trace"]
+
+
+@pytest.mark.asyncio
+async def test_a_non_signal_failure_gets_a_failure_result(tmp_path: Path) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    exit_code = await _wait_with_returncode(inv, f"file://{results_dir}", 1)
+
+    assert exit_code == 1
+    assert "exited with code 1" in _read_result(results_dir)["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_unrecognized_signal_is_still_reported(tmp_path: Path) -> None:
+    """Signal numbers are decoded generically; an unknown one is not an error."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    await _wait_with_returncode(inv, f"file://{results_dir}", -99)
+
+    error = _read_result(results_dir)["error"]
+    assert "signal 99" in error
+    assert "out of memory" not in error
+
+
+@pytest.mark.asyncio
+async def test_a_workflows_own_failure_result_is_kept(tmp_path: Path) -> None:
+    """The workflow's own error must never be replaced by the proxy's guess."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+    (results_dir / "result.json").write_text('{"result": null, "error": "boom"}')
+
+    await _wait_with_returncode(inv, f"file://{results_dir}", 1)
+
+    assert _read_result(results_dir)["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_a_successful_run_writes_no_failure_result(tmp_path: Path) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    await _wait_with_returncode(inv, f"file://{results_dir}", 0)
+
+    assert not (results_dir / "result.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_the_failure_is_logged_for_the_container_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The message also goes to the logger, which lands in the container's stderr."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    with caplog.at_level(logging.ERROR, logger="wt_invokers.result"):
+        await _wait_with_returncode(inv, f"file://{results_dir}", -9)
+
+    assert any("SIGKILL" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_result_write_does_not_hide_the_exit_code(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+
+    with (
+        patch(
+            "wt_invokers.result._put_result",
+            side_effect=OSError("results store is gone"),
+        ),
+        caplog.at_level(logging.ERROR, logger="wt_invokers.result"),
+    ):
+        exit_code = await _wait_with_returncode(inv, f"file://{tmp_path}/results", -9)
+
+    assert exit_code == -9
+    assert "results store is gone" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_an_existing_local_result_is_not_overwritten(tmp_path: Path) -> None:
+    """The existence check is stubbed so the local write itself has to refuse."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+    (results_dir / "result.json").write_text('{"result": null, "error": "boom"}')
+
+    with patch("wt_invokers.result._result_exists", return_value=False):
+        exit_code = await _wait_with_returncode(inv, f"file://{results_dir}", 1)
+
+    assert exit_code == 1
+    assert _read_result(results_dir)["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_a_failed_result_check_does_not_hide_the_exit_code(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+
+    with (
+        patch(
+            "wt_invokers.result._result_exists",
+            side_effect=PermissionError("results dir unreadable"),
+        ),
+        caplog.at_level(logging.ERROR, logger="wt_invokers.result"),
+    ):
+        exit_code = await _wait_with_returncode(inv, f"file://{tmp_path}/results", -9)
+
+    assert exit_code == -9
+    assert "results dir unreadable" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_killed_workflows_failure_result_is_in_the_results_archive(
+    tmp_path: Path,
+) -> None:
+    """The failure result is written before _post_run archives the results dir."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    mock_proc = MagicMock()
+    mock_proc.wait.return_value = -9
+    inv._is_running = True
+    inv.run_state["process"] = mock_proc
+    results_dir = tmp_path / "r"
+    results_dir.mkdir()
+    archive = tmp_path / "out.tar.gz"
+    inv._run_args["results_url"] = f"file://{results_dir}"
+    inv._run_args["results_upload_url"] = f"file://{archive}"
+
+    assert await inv.wait() == -9
+
+    with tarfile.open(archive) as tar:
+        member = next(m for m in tar.getmembers() if m.name.endswith("result.json"))
+        extracted = tar.extractfile(member)
+        assert extracted is not None
+        result = json.loads(extracted.read())
+    assert "most likely out of memory" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_sigterm_is_not_reported_as_out_of_memory(tmp_path: Path) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    await _wait_with_returncode(inv, f"file://{results_dir}", -15)
+
+    assert _read_result(results_dir)["error"] == (
+        "workflow process was killed by SIGTERM (signal 15)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_object_store_results_url_gets_the_failure_result(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    obstore = pytest.importorskip("obstore")
+    store = obstore.store.MemoryStore()
+    monkeypatch.setattr(obstore.store, "from_url", lambda url: store)
+
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    await _wait_with_returncode(inv, "gs://bucket/user/run", -9)
+
+    payload = await (await obstore.get_async(store, "result.json")).bytes_async()
+    assert "SIGKILL" in json.loads(bytes(payload))["error"]
+
+
+@pytest.mark.asyncio
+async def test_an_existing_object_store_result_is_not_overwritten(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Create-only: the sandbox SA can create objects beside the results, not replace them.
+
+    The existence check is stubbed out so the write itself has to refuse — that
+    is the guard left when the workflow wins a race the check lost.
+    """
+    obstore = pytest.importorskip("obstore")
+    store = obstore.store.MemoryStore()
+    await obstore.put_async(store, "result.json", b'{"result": null, "error": "boom"}')
+    monkeypatch.setattr(obstore.store, "from_url", lambda url: store)
+
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    with patch("wt_invokers.result._result_exists", return_value=False):
+        exit_code = await _wait_with_returncode(inv, "gs://bucket/user/run", 1)
+
+    assert exit_code == 1
+    payload = await (await obstore.get_async(store, "result.json")).bytes_async()
+    assert json.loads(bytes(payload))["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_without_obstore_a_remote_results_url_keeps_the_exit_code(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setitem(sys.modules, "obstore", None)  # import obstore -> ImportError
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+
+    with caplog.at_level(logging.ERROR, logger="wt_invokers.result"):
+        exit_code = await _wait_with_returncode(inv, "gs://bucket/user/run", -9)
+
+    assert exit_code == -9
+    assert any("SIGKILL" in r.getMessage() for r in caplog.records)

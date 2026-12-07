@@ -154,6 +154,10 @@ jobs:
         run: |
           docker run --rm ghcr.io/wildlife-dynamics/wt-invokers:sandbox-${{ needs.parse.outputs.version }} \
             --help
+          # The failure result.json for a gs:// results URL needs obstore in the CLI's env.
+          docker run --rm --entrypoint /root/.pixi/envs/wt-invokers/bin/python \
+            ghcr.io/wildlife-dynamics/wt-invokers:sandbox-${{ needs.parse.outputs.version }} \
+            -c "import obstore, wt_invokers.result"
       - name: Push image
         uses: docker/build-push-action@v5
         with:
