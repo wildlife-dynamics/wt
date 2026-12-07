@@ -14,6 +14,7 @@ import logging
 import os
 import subprocess
 import sys
+import tarfile
 from typing import TYPE_CHECKING, Any
 from unittest.mock import MagicMock, patch
 
@@ -856,6 +857,45 @@ async def test_a_failed_result_check_does_not_hide_the_exit_code(
 
     assert exit_code == -9
     assert "results dir unreadable" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_killed_workflows_failure_result_is_in_the_results_archive(
+    tmp_path: Path,
+) -> None:
+    """The failure result is written before _post_run archives the results dir."""
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    mock_proc = MagicMock()
+    mock_proc.wait.return_value = -9
+    inv._is_running = True
+    inv.run_state["process"] = mock_proc
+    results_dir = tmp_path / "r"
+    results_dir.mkdir()
+    archive = tmp_path / "out.tar.gz"
+    inv._run_args["results_url"] = f"file://{results_dir}"
+    inv._run_args["results_upload_url"] = f"file://{archive}"
+
+    assert await inv.wait() == -9
+
+    with tarfile.open(archive) as tar:
+        member = next(m for m in tar.getmembers() if m.name.endswith("result.json"))
+        extracted = tar.extractfile(member)
+        assert extracted is not None
+        result = json.loads(extracted.read())
+    assert "most likely out of memory" in result["error"]
+
+
+@pytest.mark.asyncio
+async def test_a_sigterm_is_not_reported_as_out_of_memory(tmp_path: Path) -> None:
+    inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
+    results_dir = tmp_path / "results"
+    results_dir.mkdir()
+
+    await _wait_with_returncode(inv, f"file://{results_dir}", -15)
+
+    assert _read_result(results_dir)["error"] == (
+        "workflow process was killed by SIGTERM (signal 15)"
+    )
 
 
 @pytest.mark.asyncio
