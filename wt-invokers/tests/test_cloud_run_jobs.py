@@ -51,7 +51,7 @@ def mock_run_modules(monkeypatch: pytest.MonkeyPatch) -> Any:
 def record_writes(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     """Keep every test off real object stores; wiring tests assert on the mock."""
     writer = AsyncMock()
-    monkeypatch.setattr(module, "write_execution_record", writer, raising=False)
+    monkeypatch.setattr(module, "write_execution_record", writer)
     return writer
 
 

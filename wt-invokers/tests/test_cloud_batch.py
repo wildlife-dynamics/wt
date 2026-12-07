@@ -61,9 +61,7 @@ def mock_gcp_modules():
 def record_writes(monkeypatch):
     """Keep every test off real object stores; wiring tests assert on the mock."""
     writer = AsyncMock()
-    monkeypatch.setattr(
-        wt_invokers.cloud_batch, "write_execution_record", writer, raising=False
-    )
+    monkeypatch.setattr(wt_invokers.cloud_batch, "write_execution_record", writer)
     return writer
 
 
