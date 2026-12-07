@@ -6,6 +6,7 @@ various exporters including console and Google Cloud Trace.
 Note: This is adapted from https://github.com/PADAS/cdip-routing.
 """
 
+import logging
 import os
 import warnings
 from pathlib import Path
@@ -13,7 +14,6 @@ from typing import Literal
 
 try:
     from opentelemetry import context, propagate, trace
-    from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
     from opentelemetry.propagate import set_global_textmap
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
@@ -27,6 +27,16 @@ try:
     TRACING_AVAILABLE = True
 except ImportError:
     TRACING_AVAILABLE = False
+
+try:
+    from opentelemetry.exporter.cloud_trace import CloudTraceSpanExporter
+
+    HAS_GCP_EXPORTER = True
+except ImportError:
+    CloudTraceSpanExporter = None  # type: ignore[misc,assignment,unused-ignore]
+    HAS_GCP_EXPORTER = False
+
+logger = logging.getLogger(__name__)
 
 OtelExporterChoice = Literal["console", "gcp"]
 """Type for OpenTelemetry exporter choices."""
@@ -96,11 +106,14 @@ def configure_tracer(
         exporter: Type of exporter to use ("console" or "gcp")
         exporter_kws: Additional kwargs for the exporter
 
+    Tracing never fails a run: if ``exporter`` names one whose dependencies are
+    missing, a WARNING is logged and no provider is installed.
+
     Raises:
         ValueError: If an unknown exporter type is specified
 
     Warns:
-        UserWarning: If tracing dependencies are not installed (tracing is silently disabled)
+        UserWarning: If tracing dependencies are not installed and no exporter was requested
 
     Examples:
         >>> # Configure with console exporter to stdout
@@ -111,10 +124,24 @@ def configure_tracer(
         >>> configure_tracer("my-service", "1.0.0", "console", kws)
     """
     if not TRACING_AVAILABLE:
+        if exporter:
+            logger.warning(
+                "Tracing exporter %r requested but opentelemetry-sdk is not installed; "
+                "running without tracing. Install wt-task[gcp] or wt-task-gcp.",
+                exporter,
+            )
+            return
         warnings.warn(
             "OpenTelemetry dependencies not installed. Tracing is disabled. "
             "Install with: pip install wt-task[gcp]",
             stacklevel=2,
+        )
+        return
+    if exporter == "gcp" and not HAS_GCP_EXPORTER:
+        logger.warning(
+            "Tracing exporter 'gcp' requested but opentelemetry-exporter-gcp-trace is not "
+            "installed; running without tracing. Depend on wt-task-gcp, e.g. recompile "
+            "with `wt-compiler compile --variant=gcp`."
         )
         return
 
