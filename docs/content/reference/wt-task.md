@@ -112,6 +112,18 @@ result = (
 | `.with_tracing()` | `-> Self` | Enable OpenTelemetry tracing |
 | `.set_executor(name_or_executor)` | `-> SyncTask \| AsyncTask` | Switch executor backend |
 
+### Tracing
+
+A traced step's span gets `skipped=true` when the step returns `SkipSentinel`.
+A traced `.map()` or `.mapvalues()` over more than `WT_TRACING__MAX_ITEM_SPANS`
+items (default 50; an invalid value falls back to 50) emits no per-item spans.
+Its outer span instead carries `items.spans_suppressed`, `items.count`,
+`items.skipped`, `items.duration_ms.sum` and `items.duration_ms.max`.
+
+If `ECOSCOPE_WORKFLOWS_OTEL_EXPORTER` names an exporter whose dependencies are
+not installed, the run logs a WARNING and continues untraced. The `gcp`
+exporter needs `wt-task-gcp` (for a compiled workflow, `wt-compiler compile --variant=gcp`).
+
 ---
 
 ## Exceptions and Skip
