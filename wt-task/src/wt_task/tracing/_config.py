@@ -136,7 +136,8 @@ def configure_tracer(
         if exporter:
             logger.warning(
                 "Tracing exporter %r requested but opentelemetry-sdk is not installed; "
-                "running without tracing. Install wt-task[gcp] or wt-task-gcp.",
+                "running without tracing. Install wt-task[gcp] or wt-task-gcp "
+                "(a compiled workflow: recompile with `wt-compiler compile --variant=gcp`).",
                 exporter,
             )
             return

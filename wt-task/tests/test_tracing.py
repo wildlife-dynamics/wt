@@ -265,3 +265,20 @@ def test_invalid_threshold_falls_back_to_default(spans, monkeypatch):
     monkeypatch.setenv("WT_TRACING__MAX_ITEM_SPANS", "abc")
     double.with_tracing().set_task_instance_id("t").map("x", [1, 2, 3, 4])
     assert len(_named(spans, "double")) == 4
+
+
+def test_gcp_exporter_requested_without_sdk_names_variant():
+    """A plain-wt-task workflow has no OTel at all; the warning still names the fix."""
+    pytest.importorskip("opentelemetry.sdk")
+    proc = _run_isolated(
+        """
+        from wt_task.tracing import configure_tracer
+        configure_tracer("x", exporter="gcp")
+        print("ok")
+        """,
+        "opentelemetry.sdk",
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert proc.stdout.strip() == "ok"
+    assert "wt-task-gcp" in proc.stderr
+    assert "--variant=gcp" in proc.stderr
