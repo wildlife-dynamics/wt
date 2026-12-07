@@ -6,9 +6,9 @@ import json
 import logging
 import os
 import traceback
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from io import StringIO
 from pathlib import Path
@@ -155,12 +155,77 @@ def get_otel_console_exporter_file_dst_target_dir() -> str | None:
     return os.environ.get("ECOSCOPE_WORKFLOWS_OTEL_CONSOLE_EXPORTER_FILE_DST_TARGET_DIR")
 
 
+CONNECTIONS_ENV_PREFIX = "ECOSCOPE_WORKFLOWS__CONNECTIONS__"
+_EARTHRANGER_CONNECTION_PREFIX = f"{CONNECTIONS_ENV_PREFIX}EARTHRANGER__"
+
+
+def data_source_providers(keys: Iterable[str]) -> str:
+    """Name the data connections a run uses, from its env var keys only.
+
+    Args:
+        keys: Env var names; values are never read, since they hold credentials.
+
+    Returns:
+        Comma-joined ``type:name`` pairs in first-seen order (type lowercased, as
+        ecoscope-server records them), e.g. ``"earthranger:MEP-DEV,earthengine:poc"``.
+    """
+    pairs: dict[str, None] = {}
+    for key in keys:
+        if not key.startswith(CONNECTIONS_ENV_PREFIX):
+            continue
+        parts = key.removeprefix(CONNECTIONS_ENV_PREFIX).split("__")
+        if len(parts) >= 3:
+            pairs[f"{parts[0].lower()}:{parts[1]}"] = None
+    return ",".join(pairs)
+
+
+def earthranger_providers(env: Mapping[str, str]) -> str:
+    """Say whether each EarthRanger connection reads from the warehouse or the API.
+
+    Reads only the ``…__EARTHRANGER__<name>__USE_WAREHOUSE`` flags, falling back to
+    the global ``USE_EARTHRANGER_WAREHOUSE_API``; a connection with neither is left out.
+
+    Args:
+        env: The run's env vars.
+
+    Returns:
+        Comma-joined ``<name>:warehouse`` / ``<name>:api`` in first-seen order.
+    """
+    global_flag = env.get("USE_EARTHRANGER_WAREHOUSE_API")
+    names: dict[str, None] = {}
+    for key in env:
+        parts = key.removeprefix(_EARTHRANGER_CONNECTION_PREFIX).split("__")
+        if key.startswith(_EARTHRANGER_CONNECTION_PREFIX) and len(parts) >= 2:
+            names[parts[0]] = None
+    providers = []
+    for name in names:
+        flag = env.get(f"{_EARTHRANGER_CONNECTION_PREFIX}{name}__USE_WAREHOUSE", global_flag)
+        if flag is not None:
+            providers.append(f"{name}:{'warehouse' if flag.lower() == 'true' else 'api'}")
+    return ",".join(providers)
+
+
 @dataclass
 class SpanAttributes:
     """Attributes for tracing spans."""
 
     workflow_run_id: str
     invoker_type: str
+    data_source_providers: str = ""
+    earthranger_providers: str = ""
+
+    def as_attributes(self) -> dict[str, str]:
+        """Return the OTel span attributes.
+
+        Returns:
+            Attribute name to value
+        """
+        return {
+            "workflow_run_id": self.workflow_run_id,
+            "invoker_type": self.invoker_type,
+            "data_source.providers": self.data_source_providers,
+            "data_source.earthranger_providers": self.earthranger_providers,
+        }
 
 
 @asynccontextmanager
@@ -378,18 +443,20 @@ async def run(
     tracer = otel_trace.get_tracer(__name__)
     if traceparent:
         attach_context(traceparent, tracestate)
+    extra_env: dict[str, str] = {
+        k: v.get_secret_value() for k, v in (data_connections_env_vars or {}).items()
+    }
     span_attributes = SpanAttributes(
         workflow_run_id=workflow_run_id,
         invoker_type=type(invoker).__name__,
+        data_source_providers=data_source_providers(extra_env),
+        earthranger_providers=earthranger_providers(extra_env),
     )
     with tracer.start_as_current_span(
         "run-endpoint",
-        attributes=asdict(span_attributes),
+        attributes=span_attributes.as_attributes(),
     ):
         yaml = ruamel.yaml.YAML(typ="safe")
-        extra_env: dict[str, str] = {}
-        if data_connections_env_vars:
-            extra_env |= {k: v.get_secret_value() for k, v in data_connections_env_vars.items()}
         trace_context = build_context_headers()
         for k, v in trace_context.items():
             extra_env[k.upper()] = str(v)
@@ -481,10 +548,12 @@ async def run_from_pubsub(
     span_attributes = SpanAttributes(
         workflow_run_id=invoker_params.get("workflow_run_id", ""),
         invoker_type=command_payload.invoker_type,
+        data_source_providers=data_source_providers(invoker_params["extra_env"]),
+        earthranger_providers=earthranger_providers(invoker_params["extra_env"]),
     )
     with tracer.start_as_current_span(
         "run-from-pubsub-endpoint",
-        attributes=asdict(span_attributes),
+        attributes=span_attributes.as_attributes(),
     ):
         if not await claim_run(invoker_params["results_url"]):
             logging.info(  # noqa: LOG015  # routed through root logger by design

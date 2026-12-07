@@ -7,7 +7,9 @@ import subprocess
 import sys
 import textwrap
 from pathlib import Path
+from typing import Any
 
+import pytest
 from jinja2 import Environment, FileSystemLoader
 
 import wt_compiler
@@ -135,3 +137,86 @@ def test_installed_metadata_takes_precedence(tmp_path: Path) -> None:
     installed = _release_version_in(tmp_path / "rel", "{MAJ: 0, MIN: 0}\n", "pydantic")
 
     assert installed == importlib.metadata.version("pydantic")
+
+
+_CONN = "ECOSCOPE_WORKFLOWS__CONNECTIONS__"
+
+# Same cases as wt-runner's test_data_source_providers_from_keys: the two copies of the
+# helpers must agree so the runner and .cli span attributes join.
+PROVIDER_CASES = [
+    ({}, "", ""),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__SERVER": "s",
+            f"{_CONN}EARTHENGINE__poc__PRIVATE_KEY": "k",
+        },
+        "earthranger:MEP-DEV,earthengine:poc",
+        "",
+    ),
+    (
+        {
+            "USE_EARTHRANGER_WAREHOUSE_API": "true",
+            "TRACEPARENT": "00-x",
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+        },
+        "earthranger:MEP-DEV",
+        "MEP-DEV:warehouse",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "true",
+        },
+        "earthranger:MEP-DEV",
+        "MEP-DEV:warehouse",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "false",
+            "USE_EARTHRANGER_WAREHOUSE_API": "true",
+        },
+        "earthranger:MEP-DEV",
+        "MEP-DEV:api",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "true",
+            f"{_CONN}EARTHRANGER__OTHER__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__OTHER__USE_WAREHOUSE": "false",
+            "USE_EARTHRANGER_WAREHOUSE_API": "false",
+        },
+        "earthranger:MEP-DEV,earthranger:OTHER",
+        "MEP-DEV:warehouse,OTHER:api",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__OTHER__TOKEN": "t",
+            "USE_EARTHRANGER_WAREHOUSE_API": "false",
+        },
+        "earthranger:MEP-DEV,earthranger:OTHER",
+        "MEP-DEV:api,OTHER:api",
+    ),
+]
+
+
+@pytest.mark.parametrize(("env", "providers", "er_providers"), PROVIDER_CASES)
+def test_cli_data_source_providers_matches_runner(
+    env: dict[str, str], providers: str, er_providers: str
+) -> None:
+    source = _render_cli()
+    namespace: dict[str, Any] = {}
+    exec(  # noqa: S102  # our own rendered template
+        "from typing import Any\n"
+        + _function_source(source, "_data_source_providers")
+        + "\n"
+        + _function_source(source, "_earthranger_providers"),
+        namespace,
+    )
+    assert namespace["_data_source_providers"](env) == providers
+    assert namespace["_earthranger_providers"](env) == er_providers
+    assert '"data_source.providers": _data_source_providers(os.environ)' in source
+    assert '"data_source.earthranger_providers": _earthranger_providers(os.environ)' in source

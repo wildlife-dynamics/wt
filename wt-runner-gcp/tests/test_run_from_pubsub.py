@@ -5,6 +5,7 @@ import importlib
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 from ecoscope_eda_core.messages.commands import RunWorkflow, RunWorkflowParams
@@ -136,3 +137,27 @@ def test_wait_timeout_below_cap_is_kept(
     push(results_dir, timeout=60)
 
     assert invoker.wait_timeouts == [60]
+
+
+def test_pubsub_span_records_providers_not_secrets(
+    invoker: FakeInvoker, results_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    conn = "ECOSCOPE_WORKFLOWS__CONNECTIONS__EARTHRANGER__MEP-DEV"
+    get_tracer = MagicMock()
+    monkeypatch.setattr(app_module.otel_trace, "get_tracer", get_tracer)
+    push(
+        results_dir,
+        data_connections_env_vars={
+            f"{conn}__TOKEN": "s3cret",
+            f"{conn}__USE_WAREHOUSE": "false",
+        },
+    )
+    (call,) = [
+        c
+        for c in get_tracer.return_value.start_as_current_span.call_args_list
+        if c.args[0] == "run-from-pubsub-endpoint"
+    ]
+    attributes = call.kwargs["attributes"]
+    assert attributes["data_source.providers"] == "earthranger:MEP-DEV"
+    assert attributes["data_source.earthranger_providers"] == "MEP-DEV:api"
+    assert not any("s3cret" in str(v) for v in attributes.values())
