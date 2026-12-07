@@ -450,3 +450,10 @@ def test_run_span_records_providers_not_secrets(client):
     assert attributes["data_source.providers"] == "earthranger:MEP-DEV"
     assert attributes["data_source.earthranger_providers"] == "MEP-DEV:warehouse"
     assert not any("s3cret" in str(v) for v in attributes.values())
+
+
+def test_run_passes_timeout_to_invoker(client):
+    invoker = _RecordingInvoker()
+    response = _post_run(client, invoker, query="&timeout=300")
+    assert response.status_code == 202, response.text
+    assert invoker.run_calls[0]["timeout"] == 300

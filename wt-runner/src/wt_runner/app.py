@@ -480,6 +480,8 @@ async def run(
                 otel_console_exporter_dst=get_otel_console_exporter_dst(),
                 **lithops_kws,
                 docker_image_uri=docker_image_uri,
+                # Remote (non-waitable) invokers enforce it as the execution deadline.
+                timeout=timeout,
             )
             if invoker.is_waitable:
                 await invoker.wait(timeout=timeout, error_msg=TIMEOUT_EXPIRED_ERROR_MSG)

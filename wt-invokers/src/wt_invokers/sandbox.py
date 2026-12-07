@@ -54,6 +54,9 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
         work_dir: Working directory for unpacking the environment and running
             the workflow. Defaults to ``WT_INVOKERS__SANDBOX_INVOKER__WORK_DIR``
             env var or ``/work``.
+        terminate_grace_seconds: How long a timed-out child gets between SIGTERM
+            and SIGKILL to flush its spans. Defaults to
+            ``WT_INVOKERS__SUBPROCESS__TERMINATE_GRACE_SECONDS`` or 10.
 
     Examples:
         Running a workflow locally against a file:// environment tarball:
@@ -68,6 +71,11 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
     work_dir: str = field(
         default_factory=lambda: os.environ.get(
             "WT_INVOKERS__SANDBOX_INVOKER__WORK_DIR", "/work"
+        )
+    )
+    terminate_grace_seconds: float = field(
+        default_factory=lambda: float(
+            os.environ.get("WT_INVOKERS__SUBPROCESS__TERMINATE_GRACE_SECONDS", "10")
         )
     )
 
@@ -170,6 +178,7 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
         try:
             return process.wait(timeout=timeout)
         except subprocess.TimeoutExpired as e:
+            _terminate_then_kill(process, self.terminate_grace_seconds)
             raise InvocationTimeoutError(error_msg or str(e)) from e
 
     async def check_output(self, command: list[str], stdin: str | None = None) -> str:
@@ -179,6 +188,19 @@ class SandboxInvoker(PixiUnpackMixin, UploadResultsArchiveMixin, AbstractInvoker
             "runs inside a sandboxed container and its environment is not "
             "reachable from the driver process."
         )
+
+
+def _terminate_then_kill(
+    process: subprocess.Popen[bytes], grace_seconds: float
+) -> None:
+    # The `sh -c '. activate && exec …'` wrapper execs into the CLI, so SIGTERM
+    # reaches its handler and span flush without needing a process group.
+    process.terminate()
+    try:
+        process.wait(grace_seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
 
 
 # ---------------------------------------------------------------------------
