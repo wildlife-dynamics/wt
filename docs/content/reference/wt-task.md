@@ -120,8 +120,10 @@ items (default 50; an invalid value falls back to 50) emits no per-item spans.
 Its outer span instead carries `items.spans_suppressed`, `items.count`,
 `items.skipped`, `items.duration_ms.sum` and `items.duration_ms.max`.
 
-If `ECOSCOPE_WORKFLOWS_OTEL_EXPORTER` names an exporter whose dependencies are
-not installed, the run logs a WARNING and continues untraced. The `gcp`
+If `configure_tracer(exporter=...)` (the generated CLI's `--otel-exporter`,
+which `wt-runner` sets from `ECOSCOPE_WORKFLOWS_OTEL_EXPORTER`) names an
+exporter whose dependencies are not installed, the run logs a WARNING and
+continues untraced. The `gcp`
 exporter needs `wt-task-gcp` (for a compiled workflow, `wt-compiler compile --variant=gcp`).
 
 ---

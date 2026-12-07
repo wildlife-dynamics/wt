@@ -178,7 +178,10 @@ since a hyphenated header name can't be an env var.
 
 The `run-endpoint` and `run-from-pubsub-endpoint` spans, and the workflow's
 `{release}.cli` span, record which data connections the run uses, read from
-the `ECOSCOPE_WORKFLOWS__CONNECTIONS__*` env var names (never their values):
+the `ECOSCOPE_WORKFLOWS__CONNECTIONS__*` env vars. Credential values are never
+read; only the warehouse flags' values are. The runner spans see only the
+request's connection env vars, while the `.cli` span also sees the process
+env, so a runner-level `USE_EARTHRANGER_WAREHOUSE_API` shows up only on `.cli`.
 
 | Attribute | Example | Description |
 |-----------|---------|-------------|

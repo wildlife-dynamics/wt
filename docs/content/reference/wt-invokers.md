@@ -153,7 +153,9 @@ packages compiled on the fly, without publishing them first.
 ## Subprocess runs
 
 `LocalSubprocessInvoker` and `CompiledPackageInvoker` share how they run and
-wait for the workflow process.
+wait for the workflow process. `SandboxInvoker` stops a timed-out child the
+same way, with the same `terminate_grace_seconds` attribute and
+`WT_INVOKERS__SUBPROCESS__TERMINATE_GRACE_SECONDS` default.
 
 - **Output.** The child's stdout and stderr are drained continuously and
   forwarded to this process's stderr, so they reach the host's log collector

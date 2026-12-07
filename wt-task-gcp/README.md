@@ -6,6 +6,7 @@ Conda metapackage that bundles [wt-task](../wt-task/README.md) with GCP tracing 
 
 - All of `wt-task` (task decorator, execution framework)
 - OpenTelemetry tracing with GCP Cloud Trace exporter (`opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-gcp-trace`)
+- `opentelemetry-propagator-gcp`, so incoming `X-Cloud-Trace-Context` headers are extracted as trace context
 
 ## Installation
 
