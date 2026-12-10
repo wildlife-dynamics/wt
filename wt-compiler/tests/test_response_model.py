@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import pathlib
 import traceback
@@ -122,3 +123,28 @@ class TestDispatchBehavior:
         assert data["result"] is None
         assert data["error"] is not None
         assert data["trace"] is not None
+
+
+def test_rendered_dispatch_logs_the_error_and_returns_it(
+    tmp_path: pathlib.Path, monkeypatch: Any, caplog: Any
+) -> None:
+    """A failing run is logged with its traceback, and still returned as an error response."""
+    pkg = tmp_path / "failing_pkg"
+    (pkg / "dags").mkdir(parents=True)
+    (pkg / "__init__.py").write_text("")
+    (pkg / "response.py").write_text(_render_template("response.jinja2"))
+    (pkg / "dispatch.py").write_text(_render_template("dispatch.jinja2"))
+    (pkg / "dags" / "__init__.py").write_text("")
+    (pkg / "dags" / "run_sequential.py").write_text(
+        "def main(params, validate_params_schema=True):\n    raise RuntimeError('boom')\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    dispatch = importlib.import_module("failing_pkg.dispatch").dispatch
+
+    with caplog.at_level("ERROR", logger="failing_pkg.dispatch"):
+        response = dispatch(execution_mode="sequential", mock_io=False, params={})
+
+    assert response.error == "boom"
+    [record] = caplog.records
+    assert record.getMessage() == "Workflow run failed: boom"
+    assert record.exc_info is not None

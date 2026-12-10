@@ -1,9 +1,12 @@
 {{ file_header }}
 
+import logging
 import traceback
 from typing import Any
 
 from .response import ResponseModel
+
+logger = logging.getLogger(__name__)
 
 
 def dispatch(
@@ -27,6 +30,8 @@ def dispatch(
         response = ResponseModel(result=result)
         response.model_dump_json()  # eagerly validate JSON-serializability
     except Exception as e:
+        # The response is the run's only other record of the error, and a sandbox job exits 0.
+        logger.exception("Workflow run failed: %s", e)
         trace = traceback.format_exc()
         response = ResponseModel(error=str(e), trace=trace)
 
