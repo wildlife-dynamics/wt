@@ -238,7 +238,7 @@ class SyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.span_name,
                 attributes={"method": "call"},
             ) as span:
                 return self._through_cache(run, span, "call")
@@ -321,7 +321,7 @@ class SyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.span_name,
                 attributes={"method": "map"},
             ) as span:
                 return self._through_cache(lambda: run(span), span, "map")
@@ -400,7 +400,7 @@ class SyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.span_name,
                 attributes={"method": "mapvalues"},
             ) as span:
                 return self._through_cache(lambda: run(span), span, "mapvalues")

@@ -109,6 +109,25 @@ class _Task(Generic[P, R, K, V]):
         """
         return replace(self, task_instance_id=task_instance_id)
 
+    @property
+    def span_name(self) -> str:
+        """The instance id, else the wrapped function's name.
+
+        A task called from inside another task has no instance id, and Cloud Trace rejects a
+        span without a name along with every other span in its export batch.
+        """
+        if self.task_instance_id:
+            return self.task_instance_id
+        func: Any = self.func
+        while True:
+            if isinstance(func, functools.partial):
+                func = func.func
+            elif hasattr(func, "__wrapped__"):
+                func = func.__wrapped__
+            else:
+                break
+        return getattr(func, "__name__", None) or type(func).__name__
+
     def partial(
         self,
         *args: P.args,
