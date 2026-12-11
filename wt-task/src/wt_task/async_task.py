@@ -90,7 +90,7 @@ class AsyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.span_name,
                 attributes={"method": "call"},
             ):
                 return self(*args, **kwargs)
@@ -120,7 +120,7 @@ class AsyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.span_name,
                 attributes={
                     "ncalls": str(len(kwargs_iterable)),
                     "method": "map",
@@ -152,7 +152,7 @@ class AsyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.span_name,
                 attributes={
                     "ncalls": str(len(kwargs_iterable)),
                     "method": "mapvalues",
