@@ -120,12 +120,13 @@ class _Task(Generic[P, R, K, V]):
             return self.task_instance_id
         func: Any = self.func
         while True:
-            if isinstance(func, functools.partial):
-                func = func.func
-            elif hasattr(func, "__wrapped__"):
-                func = func.__wrapped__
-            else:
+            try:
+                func = inspect.unwrap(func)
+            except ValueError:  # a __wrapped__ cycle; name the object we reached
                 break
+            if not isinstance(func, functools.partial):
+                break
+            func = func.func
         return getattr(func, "__name__", None) or type(func).__name__
 
     def partial(

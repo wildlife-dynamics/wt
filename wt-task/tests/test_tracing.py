@@ -1,6 +1,12 @@
 """Tests that verify GCP tracing dependencies are available when installed."""
 
+from dataclasses import replace
+from unittest.mock import MagicMock
+
 import pytest
+
+from wt_task import task
+from wt_task.executors import AsyncExecutor
 
 
 def test_tracing_available_with_gcp_extra():
@@ -25,6 +31,10 @@ def _inner(x: int) -> int:
     return x + 1
 
 
+def _on_async_executor(t):
+    return t.validate().set_executor(MagicMock(spec=AsyncExecutor))
+
+
 @pytest.mark.parametrize(
     ("build", "invoke", "expected"),
     [
@@ -32,6 +42,14 @@ def _inner(x: int) -> int:
         (lambda t: t.validate(), lambda t: t.call(x=1), "_inner"),
         (lambda t: t.validate().partial(x=1), lambda t: t.call(), "_inner"),
         (lambda t: t.validate(), lambda t: t.map(argnames="x", argvalues=[1, 2]), "_inner"),
+        (
+            lambda t: t.validate(),
+            lambda t: t.mapvalues(argnames="x", argvalues=[("a", 1)]),
+            "_inner",
+        ),
+        (_on_async_executor, lambda t: t.call(x=1), "_inner"),
+        (_on_async_executor, lambda t: t.map(argnames="x", argvalues=[1, 2]), "_inner"),
+        (_on_async_executor, lambda t: t.mapvalues(argnames="x", argvalues=[("a", 1)]), "_inner"),
         (lambda t: t.validate().set_task_instance_id("step"), lambda t: t.call(x=1), "step"),
     ],
 )
@@ -46,8 +64,6 @@ def test_span_is_named_without_an_instance_id(monkeypatch, build, invoke, expect
         InMemorySpanExporter,
     )
 
-    from wt_task import task  # noqa: PLC0415
-
     exporter = InMemorySpanExporter()
     provider = TracerProvider()
     provider.add_span_processor(SimpleSpanProcessor(exporter))
@@ -56,3 +72,19 @@ def test_span_is_named_without_an_instance_id(monkeypatch, build, invoke, expect
     invoke(build(task(_inner)))
 
     assert [s.name for s in exporter.get_finished_spans()] == [expected]
+
+
+class _SelfWrapping:
+    """A proxy whose ``__wrapped__`` points back at itself."""
+
+    __name__ = "proxy"
+
+    def __init__(self) -> None:
+        self.__wrapped__ = self
+
+    def __call__(self, x: int) -> int:
+        return x
+
+
+def test_span_name_stops_at_a_wrapper_cycle():
+    assert replace(task(_inner), func=_SelfWrapping()).span_name == "proxy"
