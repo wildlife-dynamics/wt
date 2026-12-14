@@ -6,6 +6,7 @@ from __future__ import annotations
 import importlib
 import json
 import pathlib
+import sys
 import traceback
 from typing import Any
 
@@ -126,9 +127,12 @@ class TestDispatchBehavior:
 
 
 def test_rendered_dispatch_logs_the_error_and_returns_it(
-    tmp_path: pathlib.Path, monkeypatch: Any, caplog: Any
+    tmp_path: pathlib.Path, monkeypatch: Any, caplog: Any, request: Any
 ) -> None:
     """A failing run is logged with its traceback, and still returned as an error response."""
+    request.addfinalizer(
+        lambda: [sys.modules.pop(m) for m in list(sys.modules) if m.split(".")[0] == "failing_pkg"]
+    )
     pkg = tmp_path / "failing_pkg"
     (pkg / "dags").mkdir(parents=True)
     (pkg / "__init__.py").write_text("")

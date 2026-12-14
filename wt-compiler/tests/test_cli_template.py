@@ -135,3 +135,31 @@ def test_installed_metadata_takes_precedence(tmp_path: Path) -> None:
     installed = _release_version_in(tmp_path / "rel", "{MAJ: 0, MIN: 0}\n", "pydantic")
 
     assert installed == importlib.metadata.version("pydantic")
+
+
+def test_a_failed_run_reaches_stderr_when_a_library_set_up_logging() -> None:
+    """A library's root handler stops logging's last-resort output to stderr."""
+    helper = _function_source(_render_cli(), "_log_to_stderr")
+    script = textwrap.dedent(
+        """
+        import logging, sys
+        {helper}
+        logging.getLogger().addHandler(logging.NullHandler())
+        _log_to_stderr("wt_demo_workflow.dispatch")
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError as e:
+            logging.getLogger("wt_demo_workflow.dispatch").exception("Workflow run failed: %s", e)
+        """
+    ).format(helper=helper)
+    child = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+
+    assert "ERROR wt_demo_workflow.dispatch: Workflow run failed: boom" in child.stderr
+    assert 'raise RuntimeError("boom")' in child.stderr
+
+
+def test_run_logs_dispatch_to_stderr() -> None:
+    run = _function_source(_render_cli(), "run")
+    assert "_log_to_stderr(dispatch.__module__)" in run
