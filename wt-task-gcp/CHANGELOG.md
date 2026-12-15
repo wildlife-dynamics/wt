@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.0 — 2026-12-15
+
+- Lockstep release with wt-task v0.4.0
+- Add `opentelemetry-propagator-gcp`, so incoming `X-Cloud-Trace-Context` headers are read as trace context
+- Raise the `wt-task` floor to `>=0.4.0`
+
 ## v0.2.0 — 2026-11-03
 
 - Lockstep release with wt-task v0.2.0

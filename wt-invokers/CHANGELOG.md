@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.8.0 — 2026-12-15
+
+- `CloudBatchInvoker` and `CloudRunJobsSandboxInvoker` write `execution.json` beside a run's results. It names the Cloud Batch job or Cloud Run Job execution started, so a reader can ask the platform how the run ended ([#309](https://github.com/wildlife-dynamics/wt/pull/309))
+- When a workflow process exits non-zero without writing `result.json` (e.g. killed for running out of memory), the subprocess and sandbox invokers write a failure `result.json` that gives the cause. The write is create-only, so a real result is never replaced ([#305](https://github.com/wildlife-dynamics/wt/pull/305))
+- `SandboxInvoker` stops a timed-out workflow with SIGTERM, then SIGKILL after `WT_INVOKERS__SUBPROCESS__TERMINATE_GRACE_SECONDS` (default 10), so its spans are flushed ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- The sandbox image adds `obstore`, so it can write the failure result to an object-store results URL ([#305](https://github.com/wildlife-dynamics/wt/pull/305))
+
 ## v0.7.1 — 2026-11-16
 
 - Fix `cancel_requested` logging "Cancel check failed" with a traceback on every poll of an object-store run that has no cancel marker. A missing marker now reads as not cancelled without a warning ([#294](https://github.com/wildlife-dynamics/wt/pull/294))
