@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
+from obstore.exceptions import AlreadyExistsError
 from rattler import MatchSpec
 from wt_contracts import ValidationError, ValidationErrorResponse
 
@@ -190,6 +191,21 @@ async def test_upload_error_to_gcs():
         call_args = mock_store.put_async.call_args
         assert call_args[0][0] == "result.json"
         assert json.loads(call_args[0][1].decode()) == error_details
+        # Create-only: never replace a result an invoker already wrote.
+        assert call_args[1]["mode"] == "create"
+
+
+@pytest.mark.asyncio
+async def test_upload_error_to_gcs_keeps_an_existing_result():
+    """A result already written by the invoker survives the endpoint's generic one."""
+    app_module = sys.modules["wt_runner.app"]
+
+    with patch.object(app_module, "obstore") as mock_obstore_module:
+        mock_store = AsyncMock()
+        mock_store.put_async.side_effect = AlreadyExistsError("exists")
+        mock_obstore_module.store.from_url.return_value = mock_store
+
+        await upload_error_to_gcs({"error": "generic"}, "gs://test-bucket/results")
 
 
 @pytest.mark.asyncio

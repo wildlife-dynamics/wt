@@ -623,6 +623,9 @@ async def claim_run(results_url: str) -> bool:
 async def upload_error_to_gcs(error_details: dict[str, Any], results_url: str) -> None:
     """Upload error details to Google Cloud Storage.
 
+    Create-only: an invoker that saw the workflow die writes a result naming the
+    cause, and this endpoint's view of it ("exit code -9") must not replace it.
+
     Args:
         error_details: Error information dictionary
         results_url: URL for storing results
@@ -630,7 +633,14 @@ async def upload_error_to_gcs(error_details: dict[str, Any], results_url: str) -
     # Save error in result.json and upload to GCS
     result_store = obstore.store.from_url(results_url)
     result_bytes = json.dumps(error_details).encode("utf-8")
-    await result_store.put_async("result.json", result_bytes)
+    try:
+        await result_store.put_async("result.json", result_bytes, mode="create")
+    except AlreadyExistsError:
+        logging.info(  # noqa: LOG015  # routed through root logger by design
+            "Keeping the existing result.json at %s over %s",
+            results_url,
+            error_details.get("error"),
+        )
 
 
 async def _get_metadata_attribute(
