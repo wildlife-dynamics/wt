@@ -4,9 +4,10 @@ FROM ${PIXI_BASE_IMAGE}
 ARG WT_INVOKERS_VERSION
 ENV PATH="/root/.pixi/bin:${PATH}"
 
-# obstore lives in wt-invokers' `gcp` extra, which conda cannot express; `--with`
-# adds it to the environment without exposing binaries of its own. Without it the
-# proxy cannot write a failure result.json to an object-store results URL.
+# Only obstore is added, not wt-invokers-gcp: the proxy needs it to write a failure
+# result.json to an object-store results URL, and this image runs untrusted workflow
+# code, so it skips the Cloud Batch/Run SDKs it doesn't use. `--with` adds it to the
+# environment without exposing binaries of its own.
 # Version range: keep in sync with wt-invokers/pyproject.toml.
 RUN pixi global install \
     -c https://prefix.dev/ecoscope-workflows \
