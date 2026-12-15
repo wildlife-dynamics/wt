@@ -33,8 +33,8 @@ from rattler import MatchSpec
 
 from .abstract import AbstractInvoker
 from .exceptions import InvocationTimeoutError
+from .failure_result import write_failure_result_if_missing
 from .mixins import PixiUnpackMixin, UploadResultsArchiveMixin
-from .result import write_failure_result_if_missing
 from .utils import validate_environment_tar_digest, yaml_to_json
 
 

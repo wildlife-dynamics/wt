@@ -800,7 +800,7 @@ async def test_the_failure_is_logged_for_the_container_log(
     results_dir = tmp_path / "results"
     results_dir.mkdir()
 
-    with caplog.at_level(logging.ERROR, logger="wt_invokers.result"):
+    with caplog.at_level(logging.ERROR, logger="wt_invokers.failure_result"):
         await _wait_with_returncode(inv, f"file://{results_dir}", -9)
 
     assert any("SIGKILL" in r.getMessage() for r in caplog.records)
@@ -814,10 +814,10 @@ async def test_a_failed_result_write_does_not_hide_the_exit_code(
 
     with (
         patch(
-            "wt_invokers.result._put_result",
+            "wt_invokers.failure_result._put_result",
             side_effect=OSError("results store is gone"),
         ),
-        caplog.at_level(logging.ERROR, logger="wt_invokers.result"),
+        caplog.at_level(logging.ERROR, logger="wt_invokers.failure_result"),
     ):
         exit_code = await _wait_with_returncode(inv, f"file://{tmp_path}/results", -9)
 
@@ -833,7 +833,7 @@ async def test_an_existing_local_result_is_not_overwritten(tmp_path: Path) -> No
     results_dir.mkdir()
     (results_dir / "result.json").write_text('{"result": null, "error": "boom"}')
 
-    with patch("wt_invokers.result._result_exists", return_value=False):
+    with patch("wt_invokers.failure_result._result_exists", return_value=False):
         exit_code = await _wait_with_returncode(inv, f"file://{results_dir}", 1)
 
     assert exit_code == 1
@@ -848,10 +848,10 @@ async def test_a_failed_result_check_does_not_hide_the_exit_code(
 
     with (
         patch(
-            "wt_invokers.result._result_exists",
+            "wt_invokers.failure_result._result_exists",
             side_effect=PermissionError("results dir unreadable"),
         ),
-        caplog.at_level(logging.ERROR, logger="wt_invokers.result"),
+        caplog.at_level(logging.ERROR, logger="wt_invokers.failure_result"),
     ):
         exit_code = await _wait_with_returncode(inv, f"file://{tmp_path}/results", -9)
 
@@ -928,7 +928,7 @@ async def test_an_existing_object_store_result_is_not_overwritten(
     monkeypatch.setattr(obstore.store, "from_url", lambda url: store)
 
     inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
-    with patch("wt_invokers.result._result_exists", return_value=False):
+    with patch("wt_invokers.failure_result._result_exists", return_value=False):
         exit_code = await _wait_with_returncode(inv, "gs://bucket/user/run", 1)
 
     assert exit_code == 1
@@ -945,7 +945,7 @@ async def test_without_obstore_a_remote_results_url_keeps_the_exit_code(
     monkeypatch.setitem(sys.modules, "obstore", None)  # import obstore -> ImportError
     inv = SandboxInvoker(matchspec=MatchSpec("w>=1.0.0"), work_dir=str(tmp_path))
 
-    with caplog.at_level(logging.ERROR, logger="wt_invokers.result"):
+    with caplog.at_level(logging.ERROR, logger="wt_invokers.failure_result"):
         exit_code = await _wait_with_returncode(inv, "gs://bucket/user/run", -9)
 
     assert exit_code == -9

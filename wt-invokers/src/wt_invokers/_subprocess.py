@@ -33,7 +33,7 @@ from urllib.request import url2pathname
 
 from .abstract import AbstractInvoker
 from .exceptions import InvocationTimeoutError
-from .result import write_failure_result_if_missing
+from .failure_result import write_failure_result_if_missing
 
 LOG_TAIL_MAX_BYTES = 8192
 # Bounds the post-exit drain: a grandchild that inherited stdout and outlives the
