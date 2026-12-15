@@ -90,8 +90,9 @@ jobs:
       - name: Run reverse-integration tests (recompilation only)
         run: uv run pytest src/test_recompile.py -v --manifest-item="${{ matrix.id }}"
 
+      # Runs even when the diff check fails, so a change to generated code still gets tested.
       - name: Run reverse-integration tests (generated tests)
-        if: contains(matrix.tests, 'generated')
+        if: ${{ !cancelled() && contains(matrix.tests, 'generated') }}
         run: uv run pytest src/test_generated.py -v --manifest-item="${{ matrix.id }}"
 
   # Summary job for branch protection

@@ -220,3 +220,32 @@ def test_cli_data_source_providers_matches_runner(
     assert namespace["_earthranger_providers"](env) == er_providers
     assert '"data_source.providers": _data_source_providers(os.environ)' in source
     assert '"data_source.earthranger_providers": _earthranger_providers(os.environ)' in source
+
+
+def test_a_failed_run_reaches_stderr_when_a_library_set_up_logging() -> None:
+    """A library's root handler stops logging's last-resort output to stderr."""
+    helper = _function_source(_render_cli(), "_log_to_stderr")
+    script = textwrap.dedent(
+        """
+        import logging, sys
+        {helper}
+        logging.getLogger().addHandler(logging.NullHandler())
+        _log_to_stderr("wt_demo_workflow.dispatch")
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError as e:
+            logging.getLogger("wt_demo_workflow.dispatch").exception("Workflow run failed: %s", e)
+        """
+    ).format(helper=helper)
+    child = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script], capture_output=True, text=True, check=True
+    )
+
+    assert "ERROR wt_demo_workflow.dispatch: Workflow run failed: boom" in child.stderr
+    assert "Traceback (most recent call last):" in child.stderr
+    assert "RuntimeError: boom" in child.stderr
+
+
+def test_run_logs_dispatch_to_stderr() -> None:
+    run = _function_source(_render_cli(), "run")
+    assert "_log_to_stderr(dispatch.__module__)" in run

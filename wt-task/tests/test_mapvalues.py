@@ -82,6 +82,19 @@ def test_mapvalues_with_skip_sentinel():
     assert isinstance(results[0][1], type(SKIP_SENTINEL))
 
 
+def test_mapvalues_multiple_args_with_a_skipped_group():
+    """A group whose combined values were skipped upstream keeps its key and skips its call."""
+
+    @task
+    def add(x: int, y: int) -> int:
+        return x + y
+
+    results = add.skipif(conditions=[lambda *args: SKIP_SENTINEL in args]).mapvalues(
+        ["x", "y"], [("a", [1, 2]), ("b", SKIP_SENTINEL)]
+    )
+    assert results == [("a", 3), ("b", SKIP_SENTINEL)]
+
+
 def test_mapvalues_preserves_order():
     """Test that mapvalues preserves input order."""
 

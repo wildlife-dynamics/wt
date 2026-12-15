@@ -1,6 +1,7 @@
 {{ file_header }}
 
 import json
+import logging
 import os
 import signal
 import sys
@@ -60,6 +61,17 @@ def _exit_on_sigterm(signum: int, frame: Any) -> None:
     # SIGTERM's default action skips `finally` blocks and atexit hooks, which
     # would drop every buffered span and the still-open `.cli` root span.
     raise SystemExit(128 + signum)
+
+
+def _log_to_stderr(logger_name: str) -> None:
+    # This CLI configures no logging, and once any library adds a root handler,
+    # logging's last-resort stderr output stops: a failed run would log nothing.
+    logger = logging.getLogger(logger_name)
+    if not logger.handlers:
+        handler = logging.StreamHandler(sys.stderr)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        logger.addHandler(handler)
+        logger.propagate = False
 
 
 def _flush_spans() -> None:
@@ -197,6 +209,8 @@ def run(
 
     from .dispatch import dispatch
     from .metadata import load_params_schema
+
+    _log_to_stderr(dispatch.__module__)
 
     # Validate that exactly one of --config-file or --config-json is provided
     if (config_file is not None and config_json is not None) or (config_file is None and config_json is None):

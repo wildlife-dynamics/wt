@@ -161,3 +161,43 @@ def test_pubsub_span_records_providers_not_secrets(
     assert attributes["data_source.providers"] == "earthranger:MEP-DEV"
     assert attributes["data_source.earthranger_providers"] == "MEP-DEV:api"
     assert not any("s3cret" in str(v) for v in attributes.values())
+
+
+class KilledInvoker(FakeInvoker):
+    """A workflow killed mid-run: the invoker stands in a failure result, exit is non-zero."""
+
+    async def run(self, **kwargs: Any) -> None:
+        self.run_calls.append(kwargs)
+
+    async def wait(self, timeout: float | None = None, error_msg: str = "") -> int:  # noqa: ASYNC109  # mirrors AbstractInvoker.wait
+        self.wait_timeouts.append(timeout)
+        results_dir = Path(self.run_calls[-1]["results_url"].removeprefix("file://"))
+        (results_dir / "result.json").write_text(
+            json.dumps(
+                {
+                    "result": None,
+                    "error": "workflow process was killed by SIGKILL (signal 9), "
+                    "most likely out of memory",
+                    "trace": None,
+                }
+            )
+        )
+        return -9
+
+
+def test_an_invokers_failure_result_survives_the_endpoints_own(
+    monkeypatch: pytest.MonkeyPatch, results_dir: Path
+) -> None:
+    """The endpoint's generic error must not replace the invoker's specific one."""
+    fake = KilledInvoker()
+
+    async def resolve_invoker(**_: Any) -> KilledInvoker:
+        return fake
+
+    monkeypatch.setattr(app_module, "resolve_invoker", resolve_invoker)
+
+    body = push(results_dir)
+
+    assert body["status"] == "error"
+    result = json.loads((results_dir / "result.json").read_text())
+    assert "most likely out of memory" in result["error"]

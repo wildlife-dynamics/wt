@@ -108,7 +108,13 @@ def _create_mapvalues_kwargs_iterable(
     kwargs_iterable: list[tuple[K, dict[str, Any]]] = []
     for argvalue in argvalues:
         key = argvalue[0]
-        values = [argvalue[1]] if len(argnames) == 1 else cast("list[Any]", argvalue[1])
+        if len(argnames) == 1:
+            values = [argvalue[1]]
+        elif isinstance(argvalue[1], SkipSentinel):
+            # A group skipped upstream: every argument is skipped, so the call skips and the key survives.
+            values = [argvalue[1]] * len(argnames)
+        else:
+            values = cast("list[Any]", argvalue[1])
 
         if len(values) != len(argnames):
             raise ValueError(
@@ -238,7 +244,7 @@ class SyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.display_name,
                 attributes={"method": "call"},
             ) as span:
                 return self._through_cache(run, span, "call")
@@ -321,7 +327,7 @@ class SyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.display_name,
                 attributes={"method": "map"},
             ) as span:
                 return self._through_cache(lambda: run(span), span, "map")
@@ -400,7 +406,7 @@ class SyncTask(_Task[P, R, K, V]):
         if TRACING_AVAILABLE:
             tracer = trace.get_tracer(__name__)
             with tracer.start_as_current_span(
-                self.task_instance_id or "",
+                self.display_name,
                 attributes={"method": "mapvalues"},
             ) as span:
                 return self._through_cache(lambda: run(span), span, "mapvalues")
