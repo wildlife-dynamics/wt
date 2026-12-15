@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.4.0 — 2026-12-15
+
+- Set up runner logging: INFO and above go to stdout, or to Cloud Logging as structured entries on Cloud Run when `wt-runner-gcp` is installed. Before this, INFO logs were dropped ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- Run spans record `data_source.providers` and `data_source.earthranger_providers`, which name each data connection without recording its values ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- Read incoming `X-Cloud-Trace-Context` headers as trace context when `opentelemetry-propagator-gcp` is installed ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- Pass the run timeout to remote invokers as their execution deadline ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- Writing an error `result.json` is now create-only, so a failure result already written by the invoker, which names the cause, is kept ([#305](https://github.com/wildlife-dynamics/wt/pull/305))
+
 ## v0.3.4 — 2026-11-16
 
 - Release to pick up the new `wt-invokers-gcp>=0.7.1` floor in `wt-runner-gcp`; no changes to the Python package contents

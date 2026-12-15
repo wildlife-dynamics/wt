@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.4.0 — 2026-12-15
+
+- Lockstep release with wt-runner v0.4.0
+- Add `wt_runner_gcp.logging_setup`, which sends runner logs to Cloud Logging on Cloud Run, and the `google-cloud-logging` and `opentelemetry-propagator-gcp` dependencies
+- Raise the `wt-runner` floor to `>=0.4.0` and the `wt-invokers-gcp` floor to `>=0.8.0`
+
 ## v0.3.4 — 2026-11-16
 
 - Lockstep release with wt-runner v0.3.4

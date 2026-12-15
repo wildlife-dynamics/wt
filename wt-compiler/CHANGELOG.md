@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.13.0 — 2026-12-15
+
+- Generated sequential DAGs free each task result after its last use, instead of keeping every result in memory until the run ends ([#304](https://github.com/wildlife-dynamics/wt/pull/304))
+- The generated dispatch logs a failed run's exception to stderr, so a failed sandbox run leaves a record in its job logs ([#311](https://github.com/wildlife-dynamics/wt/pull/311))
+- Generated tasks apply `.with_tracing()` after `.skipif()`, so skipped steps are traced and labelled ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- The generated `.cli` span records `data_source.providers` and `data_source.earthranger_providers` (connection names and whether each EarthRanger connection uses the warehouse or the API, never connection values) ([#312](https://github.com/wildlife-dynamics/wt/pull/312))
+- Raise the default `wt-task` floor to `>=0.4.0` and the `wt-runner` floor to `>=0.4.0`
+
 ## v0.12.0 — 2026-12-03
 
 - Add an optional top-level `channels:` list to `spec.yaml`: ordered conda channels (highest priority first) that replace the default channel list. Channels named by requirements or injected dependencies are always kept, so a default left out of the list is demoted to lowest priority, not removed. Task discovery and the compiled `pixi.toml` now use the same channel list, so discovery no longer adds `ecoscope-workflows-custom` or local `file://` channels unless a requirement or `channels:` names them. Specs without `channels:` get the same `pixi.toml` channels as before ([#301](https://github.com/wildlife-dynamics/wt/pull/301))

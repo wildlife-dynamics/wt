@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.8.0 — 2026-12-15
+
+- Lockstep release with wt-invokers v0.8.0
+- Raise the `wt-invokers` floor to `>=0.8.0`
+
 ## v0.7.1 — 2026-11-16
 
 - Lockstep release with wt-invokers v0.7.1
