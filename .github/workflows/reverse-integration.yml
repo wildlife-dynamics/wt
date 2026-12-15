@@ -59,7 +59,8 @@ jobs:
   reverse-integration:
     needs: [check-trigger, generate-matrix]
     if: needs.check-trigger.outputs.should_run == 'true'
-    runs-on: ubuntu-latest
+    # Playwright 1.55 (the generated tests' browser) doesn't support ubuntu 26.04.
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.generate-matrix.outputs.matrix) }}
