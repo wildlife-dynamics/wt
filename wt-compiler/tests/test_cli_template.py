@@ -157,7 +157,8 @@ def test_a_failed_run_reaches_stderr_when_a_library_set_up_logging() -> None:
     )
 
     assert "ERROR wt_demo_workflow.dispatch: Workflow run failed: boom" in child.stderr
-    assert 'raise RuntimeError("boom")' in child.stderr
+    assert "Traceback (most recent call last):" in child.stderr
+    assert "RuntimeError: boom" in child.stderr
 
 
 def test_run_logs_dispatch_to_stderr() -> None:
