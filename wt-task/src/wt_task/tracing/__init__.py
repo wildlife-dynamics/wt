@@ -12,11 +12,12 @@ from ._config import (
     configure_tracer,
     make_otel_console_exporter_file_dst_kws,
 )
-from ._decorator import with_tracing
+from ._decorator import aggregate_item_spans, with_tracing
 
 __all__ = [
     "OTelConsoleExporterDst",
     "OtelExporterChoice",
+    "aggregate_item_spans",
     "attach_context",
     "configure_tracer",
     "make_otel_console_exporter_file_dst_kws",

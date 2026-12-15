@@ -1,7 +1,9 @@
 """Tests for FastAPI application endpoints."""
 
 import base64
+import importlib
 import json
+import logging
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -16,6 +18,8 @@ from wt_runner.app import (
     _convert,
     _get_metadata_attribute,
     app,
+    data_source_providers,
+    earthranger_providers,
     extract_payload_from_pubsub_request,
     prepare_invoker_parameters,
     resolve_invoker,
@@ -23,6 +27,9 @@ from wt_runner.app import (
     resolve_results_url,
     upload_error_to_gcs,
 )
+
+# `wt_runner.app` is shadowed by the FastAPI instance re-exported from the package.
+app_module = importlib.import_module("wt_runner.app")
 
 
 @pytest.fixture
@@ -348,3 +355,155 @@ def test_convert_endpoint_422_body_matches_validation_error_response(
     parsed = ValidationErrorResponse(**response.json())
     assert len(parsed.detail) == 1
     assert parsed.detail[0].model_dump() == error_item
+
+
+_CONN = "ECOSCOPE_WORKFLOWS__CONNECTIONS__"
+
+# (env, data_source.providers, data_source.earthranger_providers); shared with the
+# wt-compiler CLI template parity test, which keeps its own copy of these cases.
+PROVIDER_CASES = [
+    ({}, "", ""),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__SERVER": "s",
+            f"{_CONN}EARTHENGINE__poc__PRIVATE_KEY": "k",
+        },
+        "earthranger:MEP-DEV,earthengine:poc",
+        "",
+    ),
+    (
+        {
+            "USE_EARTHRANGER_WAREHOUSE_API": "true",
+            "TRACEPARENT": "00-x",
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+        },
+        "earthranger:MEP-DEV",
+        "MEP-DEV:warehouse",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "true",
+        },
+        "earthranger:MEP-DEV",
+        "MEP-DEV:warehouse",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "false",
+            "USE_EARTHRANGER_WAREHOUSE_API": "true",
+        },
+        "earthranger:MEP-DEV",
+        "MEP-DEV:api",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "true",
+            f"{_CONN}EARTHRANGER__OTHER__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__OTHER__USE_WAREHOUSE": "false",
+            "USE_EARTHRANGER_WAREHOUSE_API": "false",
+        },
+        "earthranger:MEP-DEV,earthranger:OTHER",
+        "MEP-DEV:warehouse,OTHER:api",
+    ),
+    (
+        {
+            f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "t",
+            f"{_CONN}EARTHRANGER__OTHER__TOKEN": "t",
+            "USE_EARTHRANGER_WAREHOUSE_API": "false",
+        },
+        "earthranger:MEP-DEV,earthranger:OTHER",
+        "MEP-DEV:api,OTHER:api",
+    ),
+]
+
+
+@pytest.mark.parametrize(("env", "providers", "er_providers"), PROVIDER_CASES)
+def test_data_source_providers_from_keys(env, providers, er_providers):
+    assert data_source_providers(env) == providers
+    assert earthranger_providers(env) == er_providers
+
+
+class _RecordingInvoker:
+    is_waitable = False
+
+    def __init__(self):
+        self.run_calls = []
+
+    async def run(self, **kwargs):
+        self.run_calls.append(kwargs)
+
+
+def _post_run(client, invoker, query="", body_extra=None):
+    app.dependency_overrides[resolve_invoker] = lambda: invoker
+    try:
+        return client.post(
+            f"/?execution_mode=sequential&mock_io=false&results_url=gs://b/r{query}",
+            json={"params": {}, **(body_extra or {})},
+        )
+    finally:
+        app.dependency_overrides.pop(resolve_invoker, None)
+
+
+def test_run_span_records_providers_not_secrets(client):
+    invoker = _RecordingInvoker()
+    with patch("wt_runner.app.otel_trace.get_tracer") as get_tracer:
+        response = _post_run(
+            client,
+            invoker,
+            body_extra={
+                "data_connections_env_vars": {
+                    f"{_CONN}EARTHRANGER__MEP-DEV__TOKEN": "s3cret",
+                    f"{_CONN}EARTHRANGER__MEP-DEV__USE_WAREHOUSE": "true",
+                }
+            },
+        )
+    assert response.status_code == 202, response.text
+    (call,) = [
+        c
+        for c in get_tracer.return_value.start_as_current_span.call_args_list
+        if c.args[0] == "run-endpoint"
+    ]
+    attributes = call.kwargs["attributes"]
+    assert attributes["data_source.providers"] == "earthranger:MEP-DEV"
+    assert attributes["data_source.earthranger_providers"] == "MEP-DEV:warehouse"
+    assert not any("s3cret" in str(v) for v in attributes.values())
+
+
+def test_run_passes_timeout_to_invoker(client):
+    invoker = _RecordingInvoker()
+    response = _post_run(client, invoker, query="&timeout=300")
+    assert response.status_code == 202, response.text
+    assert invoker.run_calls[0]["timeout"] == 300
+
+
+@pytest.fixture
+def root_logger():
+    root = logging.getLogger()
+    saved_handlers, saved_level = root.handlers[:], root.level
+    try:
+        yield root
+    finally:
+        root.handlers[:] = saved_handlers
+        root.setLevel(saved_level)
+
+
+def test_configure_logging_without_gcp_logs_info_to_stdout(root_logger, capsys, monkeypatch):
+    monkeypatch.setattr(app_module, "configure_gcp_logging", None)
+    # pytest adds its capture handlers in the call phase, which would make basicConfig a no-op.
+    root_logger.handlers.clear()
+    app_module.configure_logging()
+    logging.info("Skipping redelivered run %s", "r1")  # noqa: LOG015  # the root logger is under test
+    assert "Skipping redelivered run r1" in capsys.readouterr().out
+    assert root_logger.level == logging.INFO
+
+
+def test_lifespan_configures_logging(monkeypatch):
+    configure_logging = MagicMock()
+    monkeypatch.setattr(app_module, "configure_logging", configure_logging)
+    with TestClient(app):
+        pass
+    configure_logging.assert_called_once()

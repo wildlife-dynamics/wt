@@ -1070,6 +1070,36 @@ class TestRenderDag:
         finally:
             known_tasks.clear()
 
+    @pytest.mark.parametrize("method", ["sequential", "async"])
+    def test_tracing_wraps_skipif(self, method):
+        """`.with_tracing()` comes after `.skipif(` so the skip decision is traced."""
+        try:
+            known_tasks["non_io_func"] = {
+                "mymod": KnownTask(
+                    importable_reference="mymod.non_io_func",
+                    json_schema={"properties": {"data": {"type": "string"}}},
+                )
+            }
+            known_tasks["is_empty"] = {
+                "mymod.conditions": KnownTask(importable_reference="mymod.conditions.is_empty")
+            }
+            spec = Spec(
+                id="test_skipif_tracing",
+                requirements=[],
+                workflow=[
+                    TaskInstance(
+                        id="process_data",
+                        name="Process Data",
+                        task="mymod.non_io_func",
+                        skipif={"conditions": ["is_empty"]},
+                    ),
+                ],
+            )
+            rendered = DagCompiler(spec=spec).render_dag(method)
+            assert rendered.index(".skipif(") < rendered.index(".with_tracing()")
+        finally:
+            known_tasks.clear()
+
     def _setup_realistic_workflow(self):
         """Register 4 non-IO + 1 IO task with a dependency chain.
 

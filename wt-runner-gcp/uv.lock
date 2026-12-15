@@ -364,6 +364,35 @@ wheels = [
 ]
 
 [[package]]
+name = "google-cloud-appengine-logging"
+version = "1.11.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core", extra = ["grpc"] },
+    { name = "google-auth" },
+    { name = "grpcio" },
+    { name = "proto-plus" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/34/aec7eca310c84a106a22dfaad076766c2e2ebe0389bdb88270a22c807f9d/google_cloud_appengine_logging-1.11.0.tar.gz", hash = "sha256:ce053792df98fde4790c5f070176088c9ebf0e55a37c754c8f8e11b28ddb4d73", size = 21678, upload-time = "2026-10-01T18:14:43.6Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2f/a8/da5d9865b0e1ce53194eb1052484303f86e94cd87f3b6d49511690f70ea6/google_cloud_appengine_logging-1.11.0-py3-none-any.whl", hash = "sha256:4d70953a0f35d0295256d977e7e3962242674d64c72fcb3e48b10a1cbf4f9b54", size = 20251, upload-time = "2026-10-01T18:08:00.913Z" },
+]
+
+[[package]]
+name = "google-cloud-audit-log"
+version = "0.6.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "googleapis-common-protos" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/20/cd/5f73ed48869615dfc041368e9846154d61ab60e399adcd18594b73df3dec/google_cloud_audit_log-0.6.3.tar.gz", hash = "sha256:ea963f8327325d53f660aabe3a67ab3fd5c124b3a9fead46e0d2f8c1a444643d", size = 41012, upload-time = "2026-10-22T23:43:18.511Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/99/0c/d5218347d58348ae15e41fd4efadc4c349eef02484d606e290bfcaa2f65d/google_cloud_audit_log-0.6.3-py3-none-any.whl", hash = "sha256:dcb3ac771b48ed09dfdb77e2a3ad229e0a7fcb209253dde6cca3fd4004695c29", size = 40385, upload-time = "2026-10-22T23:42:49.361Z" },
+]
+
+[[package]]
 name = "google-cloud-batch"
 version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -377,6 +406,40 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/03/38/b7cf0210c96a64d2b6f009c119a172adbf6f59bf3eb17de3d4a601de1d5b/google_cloud_batch-0.21.0.tar.gz", hash = "sha256:7993007e8617f62c447bf688e21d0219f3188a8a0f362ca7b8e7c77e135e0eed", size = 208188, upload-time = "2026-03-30T22:50:54.449Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/42/a4/caa51ed589cf24026271fab2d38af8f63f65cb5590f1b63d8821c692483f/google_cloud_batch-0.21.0-py3-none-any.whl", hash = "sha256:a5607c7da53ca96aa29720582decd77ba4fd8fc675d26d52e5fde2261ea2f966", size = 181376, upload-time = "2026-03-30T22:49:06.837Z" },
+]
+
+[[package]]
+name = "google-cloud-core"
+version = "2.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core" },
+    { name = "google-auth" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c3/56/94ec86587abe2dc86a2ad25508ee30f2b5d10afec5b3244ef7ab874109de/google_cloud_core-2.9.0.tar.gz", hash = "sha256:69ae4680e51b1d2aa08352b440b414054640da5320728ac01a7076593d2d4b69", size = 45936, upload-time = "2026-12-07T19:50:34.104Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b0/8a/719729f56615fe3bf3700a6c939f8582dc607218045001bfb3fef0d5a15a/google_cloud_core-2.9.0-py3-none-any.whl", hash = "sha256:c0aac6c608d7761db02df928ed3db62ccb3cfdcd57aa41e60a641296b3ce241a", size = 36337, upload-time = "2026-12-07T19:50:02.16Z" },
+]
+
+[[package]]
+name = "google-cloud-logging"
+version = "3.17.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "google-api-core", extra = ["grpc"] },
+    { name = "google-auth" },
+    { name = "google-cloud-appengine-logging" },
+    { name = "google-cloud-audit-log" },
+    { name = "google-cloud-core" },
+    { name = "grpc-google-iam-v1" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "proto-plus" },
+    { name = "protobuf" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/30/04/b7fdd245af0ba6443e26667f87b2533ae21718665dcde5345728c40d8863/google_cloud_logging-3.17.2.tar.gz", hash = "sha256:523b940b52d5f2b884b5a18998168eadc0a02c0855a9be580f60d824d1ca1735", size = 294590, upload-time = "2026-12-03T00:20:27.561Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/dc/a0/0b7d5dff9f267f72d873a1b31a5aebc9620d981677f7c37b3e48fca5f744/google_cloud_logging-3.17.2-py3-none-any.whl", hash = "sha256:89fc9d898e984aa22b90e4c628e2fade038f4d6bbe80516f18255114edc9df98", size = 234296, upload-time = "2026-12-03T00:20:26.235Z" },
 ]
 
 [[package]]
@@ -663,6 +726,18 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/bf/55/32922e72d88421505383dfdba9c1ee6ad67253f94f2358f6e9dbc4ac3749/opentelemetry_exporter_gcp_trace-1.12.0.tar.gz", hash = "sha256:18c6e56fe123eed020d5005fdd819b196d64f651545bce1ca7e2e2cbaf9d343b", size = 18779, upload-time = "2026-04-28T20:59:41.974Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/8c/68/c60e79992918eecb6de167e782c86946fdd5492bb163fe320f1a18959c3d/opentelemetry_exporter_gcp_trace-1.12.0-py3-none-any.whl", hash = "sha256:1538dab654bcb25e757ed34c94f27a2e30d90dc7deb3630f8d46d1111fcb3bad", size = 14013, upload-time = "2026-04-28T20:59:37.518Z" },
+]
+
+[[package]]
+name = "opentelemetry-propagator-gcp"
+version = "1.15.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "opentelemetry-api" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/24/42/56047a7254dce3c689fd2514736370d360071614fd40d0c9af3538013dce/opentelemetry_propagator_gcp-1.15.0.tar.gz", hash = "sha256:b5066851d55be13344985c895ea5f07809226c21de821d864e7ce60602487663", size = 10793, upload-time = "2026-08-19T21:44:13.763Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d8/8b/19c51e18a8bb4f0ff2969cb3c2e56416a54c433cef0cf865d078199a5355/opentelemetry_propagator_gcp-1.15.0-py3-none-any.whl", hash = "sha256:130a6d6b6d75a21e3b4239a115836271a12df9a53342e9d27fde4f9853fb67c0", size = 9650, upload-time = "2026-08-19T21:44:10.489Z" },
 ]
 
 [[package]]
@@ -1205,6 +1280,7 @@ requires-dist = [
     { name = "obstore", specifier = ">=0.6.0" },
     { name = "opentelemetry-api", specifier = ">=1.0.0" },
     { name = "opentelemetry-exporter-gcp-trace", marker = "extra == 'gcp'", specifier = ">=1.9.0,<2" },
+    { name = "opentelemetry-propagator-gcp", marker = "extra == 'gcp'", specifier = ">=1.9.0,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.0.0" },
     { name = "opentelemetry-sdk", marker = "extra == 'gcp'", specifier = ">=1.37.0,<2" },
     { name = "py-rattler", specifier = ">=0.8.0" },
@@ -1234,7 +1310,9 @@ dependencies = [
     { name = "aiohttp" },
     { name = "ecoscope-eda-core" },
     { name = "gcloud-aio-pubsub" },
+    { name = "google-cloud-logging" },
     { name = "opentelemetry-exporter-gcp-trace" },
+    { name = "opentelemetry-propagator-gcp" },
     { name = "opentelemetry-sdk" },
     { name = "pydantic" },
     { name = "stamina" },
@@ -1253,7 +1331,9 @@ requires-dist = [
     { name = "aiohttp", specifier = ">=3.11.18,<4" },
     { name = "ecoscope-eda-core", git = "https://github.com/wildlife-dynamics/ecoscope-eda-core.git" },
     { name = "gcloud-aio-pubsub", specifier = ">=6.1.0,<7" },
+    { name = "google-cloud-logging", specifier = ">=3.11.0,<4" },
     { name = "opentelemetry-exporter-gcp-trace", specifier = ">=1.9.0,<2" },
+    { name = "opentelemetry-propagator-gcp", specifier = ">=1.9.0,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.37.0,<2" },
     { name = "pydantic", specifier = ">=2.0.0" },
     { name = "stamina", specifier = ">=25.1.0,<26" },
