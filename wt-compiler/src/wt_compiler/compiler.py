@@ -360,6 +360,25 @@ def _cache_spec_literal(t: TaskInstance) -> str:
     return f"CacheSpec({', '.join(args)})"
 
 
+def _release_table(spec: Spec) -> dict[str, list[str]]:
+    """Map each task id to the results the DAG can drop once that task has run.
+
+    Kept off `Spec` because `Spec.sha256` hashes the dumped model, so a new field would move
+    every workflow's fingerprint.
+    """
+    deps = spec.task_instance_dependencies
+    last_use = {tid: tid for tid in deps}
+    for consumer, upstreams in deps.items():
+        for upstream in upstreams:
+            last_use[upstream] = consumer
+    table: dict[str, list[str]] = {tid: [] for tid in deps}
+    final = next(reversed(deps), None)
+    for tid, user in last_use.items():
+        if tid != final:
+            table[user].append(tid)
+    return table
+
+
 class CacheabilityRow(NamedTuple):
     """One step's compile-time cache verdict.
 
@@ -424,6 +443,8 @@ class DagCompiler(BaseModel):
         config["cache"] = self.caching_enabled and dag_type == "sequential"
         if config["cache"]:
             config["cache_specs"] = self._cache_specs()
+        if dag_type == "sequential":
+            config["release_after"] = _release_table(self.spec)
         return config
 
     def _cache_specs(self) -> dict[str, str]:
