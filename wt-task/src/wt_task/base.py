@@ -110,11 +110,11 @@ class _Task(Generic[P, R, K, V]):
         return replace(self, task_instance_id=task_instance_id)
 
     @property
-    def span_name(self) -> str:
+    def display_name(self) -> str:
         """The instance id, else the wrapped function's name.
 
-        A task called from inside another task has no instance id, and Cloud Trace rejects a
-        span without a name along with every other span in its export batch.
+        A task called from inside another task has no instance id, and its span still needs a
+        name: Cloud Trace rejects an unnamed span along with every other span in its export batch.
         """
         if self.task_instance_id:
             return self.task_instance_id

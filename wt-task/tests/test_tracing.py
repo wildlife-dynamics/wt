@@ -87,4 +87,4 @@ class _SelfWrapping:
 
 
 def test_span_name_stops_at_a_wrapper_cycle():
-    assert replace(task(_inner), func=_SelfWrapping()).span_name == "proxy"
+    assert replace(task(_inner), func=_SelfWrapping()).display_name == "proxy"
