@@ -32,7 +32,7 @@ except ImportError:
     GCP_AVAILABLE = False
 
 from .abstract import AbstractInvoker
-from .execution import CLOUD_BATCH_JOB, write_execution_record
+from .execution import write_execution_record
 from .utils import yaml_to_json
 
 
@@ -280,7 +280,7 @@ class CloudBatchInvoker(AbstractInvoker):
 
         # Create and submit the job
         job = await self._create_container_job(**params)
-        await write_execution_record(results_url, CLOUD_BATCH_JOB, job.name)
+        await write_execution_record(results_url, "CloudBatchInvoker", job.name)
 
     @property
     def is_waitable(self) -> bool:

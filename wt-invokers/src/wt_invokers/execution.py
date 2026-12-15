@@ -15,35 +15,32 @@ import json
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, Literal
+from typing import Final
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
 logger = logging.getLogger(__name__)
 
-ExecutionKind = Literal["cloud_run_job_execution", "cloud_batch_job"]
-
 EXECUTION_RECORD: Final = "execution.json"
-CLOUD_RUN_JOB_EXECUTION: Final[ExecutionKind] = "cloud_run_job_execution"
-CLOUD_BATCH_JOB: Final[ExecutionKind] = "cloud_batch_job"
 WRITE_TIMEOUT_SECONDS: Final = 10.0
 
 
 async def write_execution_record(
     results_url: str,
-    kind: ExecutionKind,
+    invoker_type: str,
     name: str,
     *,
     timeout: float = WRITE_TIMEOUT_SECONDS,  # noqa: ASYNC109  # bounds a stalled store
 ) -> None:
-    """Write ``{"kind", "name", "created"}`` to :data:`EXECUTION_RECORD` under `results_url`.
+    """Write ``{"invoker_type", "name", "created"}`` to :data:`EXECUTION_RECORD` under `results_url`.
 
     Never raises: failures are logged. An existing record is kept unchanged.
 
     Args:
         results_url: The run's results location (a local path, ``file://`` or
             object-store URL).
-        kind: Which platform resource `name` is.
+        invoker_type: The dispatching invoker's wt-runner ``invoker_type``, which says what
+            `name` names: a Cloud Batch job or a Cloud Run Job execution.
         name: The resource's full name, e.g.
             ``projects/<p>/locations/<r>/jobs/<job>/executions/<exec>``.
         timeout: Seconds to wait for the store before giving up.
@@ -54,7 +51,11 @@ async def write_execution_record(
         )
         return
     payload = json.dumps(
-        {"kind": kind, "name": name, "created": datetime.now(UTC).isoformat()}
+        {
+            "invoker_type": invoker_type,
+            "name": name,
+            "created": datetime.now(UTC).isoformat(),
+        }
     ).encode()
     try:
         async with asyncio.timeout(timeout):

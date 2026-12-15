@@ -25,7 +25,7 @@ except ImportError:
     CLOUD_RUN_AVAILABLE = False
 
 from .abstract import AbstractInvoker
-from .execution import CLOUD_RUN_JOB_EXECUTION, write_execution_record
+from .execution import write_execution_record
 from .utils import validate_environment_tar_digest, yaml_to_json
 
 logger = logging.getLogger(__name__)
@@ -246,5 +246,5 @@ class CloudRunJobsSandboxInvoker(AbstractInvoker):
         # Otherwise results_url is a staging path inside the job's container.
         if skip_results_archive_upload:
             await write_execution_record(
-                results_url, CLOUD_RUN_JOB_EXECUTION, execution_resource
+                results_url, "CloudRunJobsSandboxInvoker", execution_resource
             )

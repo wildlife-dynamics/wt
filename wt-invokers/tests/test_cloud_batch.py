@@ -490,7 +490,7 @@ async def test_run_records_the_batch_job(mock_gcp_modules, record_writes) -> Non
     job.name = _JOB
     await _dispatch(AsyncMock(return_value=job))
     record_writes.assert_awaited_once_with(
-        "gs://bucket/user/run", "cloud_batch_job", _JOB
+        "gs://bucket/user/run", "CloudBatchInvoker", _JOB
     )
 
 

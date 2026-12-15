@@ -531,7 +531,7 @@ async def test_run_records_the_execution_beside_the_results(
 ) -> None:
     await _dispatch(_client_starting(_EXEC))
     record_writes.assert_awaited_once_with(
-        "gs://bucket/user/run", "cloud_run_job_execution", _EXEC
+        "gs://bucket/user/run", "CloudRunJobsSandboxInvoker", _EXEC
     )
 
 
