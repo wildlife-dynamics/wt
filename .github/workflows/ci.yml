@@ -133,3 +133,17 @@ jobs:
       - name: Run helper unit tests
         working-directory: tests/reverse_integration
         run: uv run pytest src/test_diff.py src/test_manifest.py -v
+
+  # The one check branch protection requires, so the test matrix can change without
+  # editing the ruleset.
+  ci-complete:
+    runs-on: ubuntu-latest
+    needs: [test, dep-sync, test-reverse-integration-helpers]
+    if: always()
+    steps:
+      - name: Check results
+        run: |
+          if [[ "${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}" == "true" ]]; then
+            echo "A required CI job failed, was cancelled or was skipped: ${{ join(needs.*.result, ', ') }}"
+            exit 1
+          fi
