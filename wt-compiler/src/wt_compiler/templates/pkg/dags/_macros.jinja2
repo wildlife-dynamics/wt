@@ -67,14 +67,14 @@ task({{ t.known_task.importable_reference.function }})
 
 {% macro handle_async_partial_arg_aslist(value) %}
     {% if value["has_variable_values"] %}
-    {% if value["aslist"] %}
+    {% if value["aslist"] is defined %}
     [
         {% for inner in value["aslist"] %}
         {{ handle_async_partial_arg_aslist(inner) }}
         {% endfor %}
     ],
     {% endif %}
-    {% if value["asdict"] %}
+    {% if value["asdict"] is defined %}
     {
     {% for nested_arg, nested_value in value["asdict"].items() %}
     {{ handle_async_partial_arg(nested_arg, nested_value) }}
@@ -99,14 +99,14 @@ task({{ t.known_task.importable_reference.function }})
 
 {% macro handle_async_partial_arg(arg, value) %}
     {% if value["has_variable_values"] %}
-    {% if value["aslist"] %}
+    {% if value["aslist"] is defined %}
     "{{ arg }}": [
         {% for inner in value["aslist"] %}
         {{ handle_async_partial_arg_aslist(inner) }}
         {% endfor %}
     ],
     {% endif %}
-    {% if value["asdict"] %}
+    {% if value["asdict"] is defined %}
     "{{ arg }}": {
     {% for nested_arg, nested_value in value["asdict"].items() %}
     {{ handle_async_partial_arg(nested_arg, nested_value) }}

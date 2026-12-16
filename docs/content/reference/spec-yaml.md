@@ -318,6 +318,57 @@ field) can only come from the spec, so it must be bound here, or by `map` or
 When the compiled workflow runs, these arguments are passed to the task
 function via its `.partial()` method — they are fixed for every invocation.
 
+##### Template time range options
+
+A top-level `set_time_range` task with ID `time_range` can declare a default
+and optional alternatives. Leave `time_range_options` out to keep the current
+form behavior. Templates using this feature need a task version that declares
+the argument and a discovery environment with `wt-registry >= 0.3.2`.
+
+```yaml
+- id: time_range
+  task: set_time_range
+  partial:
+    time_range_options:
+      default: {type: yesterday}
+      alternatives:
+        - type: last_week
+        - type: custom
+          since: '2002-01-01'
+          until: '2004-12-31'
+```
+
+Use each type at most once across the default and alternatives. The dynamic
+types are `yesterday`, `last_week` and `last_month`. Only `custom` has dates.
+Both dates are required as quoted `YYYY-MM-DD` strings, with `since` no later
+than `until`. The default is always available.
+
+- Omit `alternatives` to allow every current and future option.
+- Set `alternatives: []` to allow only the default type.
+- List alternatives to allow only those types plus the default.
+
+For example, the Hansen deforestation template can offer editable custom dates
+without dynamic ranges.
+
+```yaml
+- id: time_range
+  task: set_time_range
+  partial:
+    time_format: "%Y"
+    time_range_options:
+      default:
+        type: custom
+        since: '2001-01-01'
+        until: '2026-12-31'
+      alternatives: []
+```
+
+Use literal values and leave `since`, `until` and `timezone` editable. Remove
+any date defaults from `rjsf-overrides` when opting in. The compiler validates
+the options against the task's argument type and writes them to
+`properties.time_range["ecoscope:time_range"]` in `rjsf.json`. The options
+do not appear as editable inputs or in `params.json`.
+
 ##### Variable references
 
 Values in `partial` (and in `map`/`mapvalues` `argvalues`) can reference

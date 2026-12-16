@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import pathlib
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +36,8 @@ from wt_compiler.artifacts import (
 from wt_compiler.discovery import (
     populate_known_tasks,
     populate_known_tasks_in_process,
+    registry_executable,
+    validate_registry_argument,
 )
 from wt_compiler.env_overrides import load_env_overrides_file
 from wt_compiler.formatting import ruff_formatted
@@ -61,6 +64,7 @@ from wt_compiler.spec import (
     TaskInstanceId,
     TaskTag,
     _conda_or_pypi,
+    literal_partial,
 )
 
 yaml = ruamel.yaml.YAML(typ="safe")
@@ -409,6 +413,7 @@ class DagCompiler(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     spec: Spec
+    registry_executable: Path | None = Field(default=None, exclude=True)
     env_overrides: PixiTomlFragment | None = Field(default=None, exclude=True)
     installed_requirement_names: set[str] = Field(default_factory=set, exclude=True)
     variant: str | None = None
@@ -707,6 +712,40 @@ class DagCompiler(BaseModel):
             uiSchema=uiSchema,
             **{"$defs": definitions},  # type: ignore[arg-type]
         )
+
+    def get_rjsf(self) -> ReactJSONSchemaFormConfiguration:
+        """Build the final form schema, including overrides and task metadata."""
+        schema = self.get_params_jsonschema(flat=False)
+        if self.spec.rjsf_overrides:
+            schema = self.spec.rjsf_overrides.apply_overrides(schema)
+        section = schema.properties.get("time_range", {})
+        if "ecoscope:time_range" in section:
+            raise ValueError(
+                "Remove conflicting ecoscope:time_range from rjsf-overrides. "
+                "Declare partial.time_range_options on set_time_range instead."
+            )
+        for task in self.spec.flat_workflow:
+            if "time_range_options" not in task.partial:
+                continue
+            fields = section.get("properties", {})
+            if (
+                task.id != "time_range"
+                or task.known_task.function_name != "set_time_range"
+                or not {"since", "until", "timezone"}.issubset(fields)
+            ):
+                raise ValueError(
+                    "time_range_options requires a top-level set_time_range task with id "
+                    "time_range and editable since, until and timezone fields."
+                )
+            if any("default" in fields[key] for key in ("since", "until")):
+                raise ValueError("Remove conflicting time range defaults from rjsf-overrides.")
+            options = literal_partial(task.partial["time_range_options"])
+            if not isinstance(options, dict):
+                raise ValueError("time_range_options must be an object.")
+            section["ecoscope:time_range"] = validate_registry_argument(
+                self.registry_executable, task.known_task, "time_range_options", options
+            )
+        return schema
 
     def get_params_fillable_yaml(self) -> str:
         """Generate a fillable YAML template for parameters.
@@ -1114,12 +1153,7 @@ class DagCompiler(BaseModel):
             on_progress("Generating schemas...")
         # Generate parameter schemas (both flat and hierarchical)
         params_schema_flat = self.get_params_jsonschema(flat=True)
-        params_schema_hierarchical = self.get_params_jsonschema(flat=False)
-
-        if self.spec.rjsf_overrides:
-            params_schema_hierarchical = self.spec.rjsf_overrides.apply_overrides(
-                params_schema_hierarchical
-            )
+        params_schema_hierarchical = self.get_rjsf()
 
         def _mdump(j: ReactJSONSchemaFormConfiguration) -> dict[str, Any]:
             result: dict[str, Any] = j.model_dump(by_alias=True, exclude_none=True)
@@ -1460,7 +1494,10 @@ async def compile_workflow_from_yaml(
     if env_overrides_path is not None:
         env_overrides = load_env_overrides_file(env_overrides_path)
 
-    with spinner(progress) as sp:
+    with (
+        spinner(progress) as sp,
+        tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch,
+    ):
         # Phase 1: Parse requirements from YAML
         sp.update("Parsing requirements...")
         parsed_reqs = _parse_requirements_from_yaml(yaml_path)
@@ -1558,6 +1595,7 @@ async def compile_workflow_from_yaml(
             match_specs,
             channels=unique_channels,
             pypi_requirements=discovery_pypi or None,
+            _scratch_dir=scratch,
             on_progress=sp.update,
         )
         records = discovery_result.records
@@ -1578,6 +1616,7 @@ async def compile_workflow_from_yaml(
         return compile_workflow(
             spec,
             spec_relpath,
+            registry_executable=registry_executable(Path(scratch) / "env"),
             env_overrides=env_overrides,
             merged_default_feature=merged_default,
             installed_requirements=installed_requirements,

@@ -2,12 +2,16 @@
 # ruff: noqa: SIM117  # nested with-blocks read clearer here
 
 import importlib
+import io
 import json
 import sys
 import types
+from datetime import date
+from typing import Annotated
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import BaseModel, Field, model_validator
 
 import wt_registry.cli as cli_module
 from wt_registry import register
@@ -20,7 +24,7 @@ from wt_registry.cli import (
     serialize_entries,
 )
 from wt_registry.models import RegistryEntry, RegistryMetadata
-from wt_registry.registry import clear_registry, get_registry, register_entry
+from wt_registry.registry import clear_registry, get_registry, register_entry, validate_argument
 
 
 @pytest.fixture(autouse=True)
@@ -858,3 +862,47 @@ class TestAutoDiscover:
         data = json.loads(captured.out)
         assert isinstance(data, dict)
         assert "entries" in data
+
+
+class Options(BaseModel):
+    start: date
+    choices: list[str] | None = None
+
+    @model_validator(mode="after")
+    def check_date(self):
+        if self.start.day != 1:
+            raise ValueError("expected first of month")
+        return self
+
+
+def test_validate_argument_without_calling_task(monkeypatch, capsys):
+    @register()
+    def example(hidden: Annotated[Options | None, Field(exclude=True)] = None) -> str:
+        raise AssertionError("The registry must not execute tasks")
+
+    name = next(iter(get_registry()))
+    monkeypatch.setattr(sys, "argv", ["wt-registry", "--validate-argument", name, "hidden"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"start":"2026-01-01","choices":[]}'))
+    main()
+    assert json.loads(capsys.readouterr().out) == {"start": "2026-01-01", "choices": []}
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"start":"2026-01-01"}'))
+    main()
+    assert json.loads(capsys.readouterr().out) == {"start": "2026-01-01"}
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO('{"start":"2026-01-02"}'))
+    with pytest.raises(SystemExit, match="1"):
+        main()
+    assert "expected first of month" in capsys.readouterr().err
+
+
+def test_validate_unknown_argument():
+    @register()
+    def example(x: int) -> int:
+        return x
+
+    name = next(iter(get_registry()))
+    with pytest.raises(ValueError, match="unknown"):
+        validate_argument(name, "unknown", "{}")
+    with pytest.raises(ValueError, match="missing"):
+        validate_argument("missing", "x", "1")

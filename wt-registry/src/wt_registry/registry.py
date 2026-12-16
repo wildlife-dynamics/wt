@@ -2,7 +2,11 @@
 
 import json
 import types
+from inspect import get_annotations
 from types import MappingProxyType
+
+from pydantic import TypeAdapter
+from pydantic.fields import FieldInfo
 
 from wt_registry.exceptions import DuplicateRegistrationError
 from wt_registry.models import RegistryEntry
@@ -92,6 +96,26 @@ def get_registry() -> MappingProxyType[str, RegistryEntry]:
         TypeError: 'mappingproxy' object does not support item assignment
     """
     return types.MappingProxyType(_GLOBAL_REGISTRY)
+
+
+def validate_argument(function: str, argument: str, value: str) -> str:
+    """Validate a JSON argument against the registered function without calling it.
+
+    The function's private, fully qualified registration name is stable even
+    when its public re-export path changes. Return canonical JSON, preserving
+    the difference between omitted fields and explicit empty collections.
+    """
+    entry = get_registry().get(function)
+    if entry is None:
+        raise ValueError(f"Unknown registered task {function!r}")
+    hints = get_annotations(entry._func_ref, eval_str=True)
+    if argument == "return" or argument not in hints:
+        raise ValueError(f"Task {function!r} has no argument {argument!r}")
+    # Keep validation constraints and omit model-only flags such as exclude=True.
+    annotation = FieldInfo.from_annotation(hints[argument]).rebuild_annotation()
+    adapter = TypeAdapter(annotation)
+    result = adapter.validate_json(value)
+    return adapter.dump_json(result, exclude_unset=True).decode()
 
 
 def clear_registry() -> None:

@@ -68,6 +68,7 @@ class KnownTask(BaseModel):
     # global `known_tasks` table.
     declares_codec: bool = Field(default=False, exclude=True)
     cache_declaration_error: str | None = Field(default=None, exclude=True)
+    registry_key: str | None = Field(default=None, exclude=True)
 
     @property
     def anchor(self) -> str:
@@ -615,6 +616,19 @@ VariableValuesDict.model_rebuild()
 PartialKwargs = dict[KnownTaskArgName, DictOrVarsOrInlineValue]
 SpecId = Annotated[str, AfterValidator(_is_not_reserved), AfterValidator(_is_valid_spec_name)]
 ParallelOpArgNames = Annotated[list[KnownTaskArgName], BeforeValidator(_singleton_or_list_aslist)]
+
+
+def literal_partial(value: DictOrVarsOrInlineValue) -> Any:
+    """Unwrap a compile-time constant without evaluating generated Python."""
+    match value:
+        case InlineValue():
+            return value.value
+        case VariableValuesDict():
+            return {key: literal_partial(item) for key, item in value.value.items()}
+        case VariableValuesList():
+            return [literal_partial(item) for item in value.value]
+        case _:
+            raise ValueError("Time range options must be literals, without variable references.")
 
 
 def _find_task_id_vars(

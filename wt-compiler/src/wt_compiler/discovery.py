@@ -9,12 +9,14 @@ direct Python import dependencies on task libraries.
 import asyncio
 import errno
 import importlib
+import json
 import platform as plat
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
@@ -68,7 +70,7 @@ def _registry_output_to_known_tasks(
     """
     discovered_tasks: dict[str, dict[str, KnownTask]] = {}
 
-    for entry in registry_output.entries.values():
+    for registry_key, entry in registry_output.entries.items():
         # entry is typed as RegistryEntry from wt-contracts
         # Use public_module_path for imports (via __init__.py re-exports)
         public_module_path = entry.public_module_path
@@ -85,6 +87,7 @@ def _registry_output_to_known_tasks(
         # Create KnownTask from typed RegistryEntry
         known_task = KnownTask(
             importable_reference=importable_reference,
+            registry_key=registry_key,
             tags=tags,
             registry_ref=0,
             json_schema=json_schema,
@@ -105,12 +108,51 @@ def _registry_output_to_known_tasks(
     return discovered_tasks
 
 
+def registry_executable(env_path: Path) -> Path:
+    """Locate the registry executable in a discovery environment."""
+    if sys.platform == "win32":
+        return env_path / "Scripts" / "wt-registry.exe"
+    return env_path / "bin" / "wt-registry"
+
+
+def validate_registry_argument(
+    executable: Path | None, task: KnownTask, argument: str, value: dict[str, Any]
+) -> dict[str, Any]:
+    """Validate a literal in the environment that registered the task."""
+    function = task.registry_key or task.importable_reference
+    payload = json.dumps(value)
+    if executable is None:
+        try:
+            from wt_registry.registry import (  # noqa: PLC0415  # optional in-process dependency
+                validate_argument,
+            )
+        except ImportError as exc:
+            raise ValueError(f"Validating {argument} requires wt-registry >= 0.3.2") from exc
+        output = validate_argument(function, argument, payload)
+    else:
+        result = subprocess.run(  # noqa: S603  # same executable as task discovery
+            [str(executable), "--validate-argument", function, argument],
+            input=payload,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            raise ValueError(f"Cannot validate {function}.{argument}: {result.stderr.strip()}")
+        output = result.stdout
+    validated = json.loads(output)
+    if not isinstance(validated, dict):
+        raise ValueError(f"Expected an object for {function}.{argument}")
+    return validated
+
+
 async def discover_tasks_from_requirements(
     requirements: list[MatchSpec],
     channels: list[Channel] | None = None,
     platform: Platform | None = None,
     pypi_requirements: list[PyPIRequirement] | None = None,
     on_progress: Callable[[str], None] | None = None,
+    _scratch_dir: str | None = None,
 ) -> DiscoveryResult:
     """Discover tasks by creating an ephemeral rattler environment.
 
@@ -170,7 +212,13 @@ async def discover_tasks_from_requirements(
         if "uv" not in existing_names:
             requirements = [*requirements, MatchSpec("uv")]
 
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+    # The compiler can own the temporary directory to keep the exact solved
+    # registry alive through argument validation. Standalone discovery cleans up here.
+    with (
+        nullcontext(_scratch_dir)
+        if _scratch_dir is not None
+        else tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    ) as tmpdir:
         env_path = Path(tmpdir) / "env"
 
         # Use py-rattler native API to solve and install packages
@@ -230,11 +278,7 @@ async def discover_tasks_from_requirements(
                     stderr=uv_result.stderr,
                 )
 
-        # Determine the executable path based on platform
-        if sys.platform == "win32":
-            wt_registry_exe = env_path / "Scripts" / "wt-registry.exe"
-        else:
-            wt_registry_exe = env_path / "bin" / "wt-registry"
+        wt_registry_exe = registry_executable(env_path)
 
         # Check if wt-registry executable exists
         if not wt_registry_exe.exists():

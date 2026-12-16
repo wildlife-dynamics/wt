@@ -17,7 +17,7 @@ from wt_contracts.registry import (
 )
 
 from wt_registry.models import RegistryEntry
-from wt_registry.registry import get_registry
+from wt_registry.registry import get_registry, validate_argument
 
 
 def discover_public_paths(
@@ -355,6 +355,13 @@ def main() -> None:
         "Use dotted module paths like 'mypackage.tasks' to import specific submodules.",
     )
 
+    parser.add_argument(
+        "--validate-argument",
+        nargs=2,
+        metavar=("FUNCTION", "ARGUMENT"),
+        help="Validate JSON on stdin against a registered argument and print its JSON value.",
+    )
+
     args = parser.parse_args()
 
     # Auto-discover task modules via entry points
@@ -372,6 +379,11 @@ def main() -> None:
                 print(f"Warning: Could not import {package}: {e}", file=sys.stderr)
 
     try:
+        if args.validate_argument:
+            function, argument = args.validate_argument
+            print(validate_argument(function, argument, sys.stdin.read()))
+            return
+
         # Get registry
         registry = get_registry()
 
