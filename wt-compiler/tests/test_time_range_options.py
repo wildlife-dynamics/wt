@@ -30,12 +30,12 @@ def register_task(monkeypatch):
     monkeypatch.setitem(known_tasks, "set_time_range", {"demo.tasks": task})
 
 
-def compiler(partial, overrides=None, task_id="time_range"):
+def compiler(partial, overrides=None, task_id="time_range", task_name="set_time_range"):
     spec = Spec.model_validate(
         {
             "id": "demo",
             "requirements": [{"name": "python", "version": ">=3.12"}],
-            "workflow": [{"id": task_id, "task": "set_time_range", "partial": partial}],
+            "workflow": [{"id": task_id, "task": task_name, "partial": partial}],
             "rjsf-overrides": {"properties": overrides or {}},
         }
     )
@@ -112,6 +112,30 @@ def test_invalid_bindings(partial, error):
         compiler(partial).get_rjsf()
 
 
+@pytest.mark.parametrize("field", ["since", "until", "timezone"])
+def test_an_override_cannot_make_a_bound_argument_editable(field):
+    dc = compiler(
+        {"time_range_options": {"default": CUSTOM}, field: "bound"},
+        {f"time_range.properties.{field}.description": "Display label"},
+    )
+    with pytest.raises(ValueError, match="editable"):
+        dc.get_rjsf()
+
+
+def test_unrelated_task_can_bind_its_own_time_range_options(monkeypatch):
+    task = KnownTask(
+        importable_reference="demo.tasks.export",
+        json_schema={"properties": {"time_range_options": {}, "name": {"type": "string"}}},
+    )
+    monkeypatch.setitem(known_tasks, "export", {"demo.tasks": task})
+    dc = compiler({"time_range_options": "all"}, task_id="report", task_name="export")
+    with patch("wt_compiler.discovery.subprocess.run") as run:
+        section = dc.get_rjsf().properties["report"]
+    run.assert_not_called()
+    assert "ecoscope:time_range" not in section
+    assert list(section["properties"]) == ["name"]
+
+
 def test_no_metadata_injection_through_overrides():
     with pytest.raises(ValueError, match=r"partial\.time_range_options"):
         compiler({}, {"time_range.ecoscope:time_range": {}}).get_rjsf()
@@ -123,7 +147,15 @@ def test_reject_unrecognized_task_id():
 
 
 @pytest.mark.parametrize(
-    "key", ["time_range.properties.since.default", "time_range.ecoscope:time_range"]
+    "key",
+    [
+        "time_range.properties.since.default",
+        "time_range.default.since",
+        "time_range.default.until",
+        "time_range.properties.time_range_options.type",
+        "time_range.default.time_range_options",
+        "time_range.ecoscope:time_range",
+    ],
 )
 def test_reject_conflicting_form_overrides(key):
     with pytest.raises(ValueError, match="conflicting"):

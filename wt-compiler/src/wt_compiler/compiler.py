@@ -716,6 +716,8 @@ class DagCompiler(BaseModel):
     def get_rjsf(self) -> ReactJSONSchemaFormConfiguration:
         """Build the final form schema, including overrides and task metadata."""
         schema = self.get_params_jsonschema(flat=False)
+        # A dotted override can recreate a property omitted by a task binding.
+        original_fields = schema.properties.get("time_range", {}).get("properties", {})
         if self.spec.rjsf_overrides:
             schema = self.spec.rjsf_overrides.apply_overrides(schema)
         section = schema.properties.get("time_range", {})
@@ -725,20 +727,32 @@ class DagCompiler(BaseModel):
                 "Declare partial.time_range_options on set_time_range instead."
             )
         for task in self.spec.flat_workflow:
-            if "time_range_options" not in task.partial:
+            if (
+                "time_range_options" not in task.partial
+                or task.known_task.function_name != "set_time_range"
+            ):
                 continue
             fields = section.get("properties", {})
+            editable = {"since", "until", "timezone"}
             if (
                 task.id != "time_range"
-                or task.known_task.function_name != "set_time_range"
-                or not {"since", "until", "timezone"}.issubset(fields)
+                or not editable.issubset(original_fields)
+                or not editable.issubset(fields)
             ):
                 raise ValueError(
                     "time_range_options requires a top-level set_time_range task with id "
                     "time_range and editable since, until and timezone fields."
                 )
-            if any("default" in fields[key] for key in ("since", "until")):
-                raise ValueError("Remove conflicting time range defaults from rjsf-overrides.")
+            defaults = section.get("default")
+            if (
+                "time_range_options" in fields
+                or any("default" in fields[key] for key in ("since", "until"))
+                or (
+                    isinstance(defaults, dict)
+                    and not {"since", "until", "time_range_options"}.isdisjoint(defaults)
+                )
+            ):
+                raise ValueError("Remove conflicting time range settings from rjsf-overrides.")
             options = literal_partial(task.partial["time_range_options"])
             if not isinstance(options, dict):
                 raise ValueError("time_range_options must be an object.")
