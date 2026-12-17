@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.0 — 2026-12-17
+
+- Add contracts for validating partially bound task arguments. ([#321](https://github.com/wildlife-dynamics/wt/pull/321))
+
 ## v0.3.0 — 2026-11-03
 
 - Add `wt_contracts.codecs`: `CodecRef`, `Cacheable`, `ModelDumpCacheable`, `declared_structure` and `CodecDeclarationError`, which let a task's return annotation declare how its result is cached ([#275](https://github.com/wildlife-dynamics/wt/pull/275))
