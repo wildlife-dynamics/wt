@@ -318,56 +318,39 @@ field) can only come from the spec, so it must be bound here, or by `map` or
 When the compiled workflow runs, these arguments are passed to the task
 function via its `.partial()` method — they are fixed for every invocation.
 
-##### Template time range options
+##### Validating literal partial arguments
 
-A top-level `set_time_range` task with ID `time_range` can declare a default
-and optional alternatives. Leave `time_range_options` out to keep the current
-form behavior. Templates using this feature need a task version that declares
-the argument and a discovery environment with `wt-registry >= 0.3.2`.
+A task author can opt an argument into compile-time validation by putting
+`ValidatePartial()` on its outermost `Annotated` type.
 
-```yaml
-- id: time_range
-  task: set_time_range
-  partial:
-    time_range_options:
-      default: {type: yesterday}
-      alternatives:
-        - type: last_week
-        - type: custom
-          since: '2002-01-01'
-          until: '2004-12-31'
+```python
+from typing import Annotated
+
+from pydantic import Field
+from wt_registry import ValidatePartial, register
+
+
+@register()
+def first_rows(limit: Annotated[int, Field(gt=0), ValidatePartial()]) -> int:
+    return limit
 ```
 
-Use each type at most once across the default and alternatives. The dynamic
-types are `yesterday`, `last_week` and `last_month`. Only `custom` has dates.
-Both dates are required as quoted `YYYY-MM-DD` strings, with `since` no later
-than `until`. The default is always available.
-
-- Omit `alternatives` to allow every current and future option.
-- Set `alternatives: []` to allow only the default type.
-- List alternatives to allow only those types plus the default.
-
-For example, the Hansen deforestation template can offer editable custom dates
-without dynamic ranges.
-
 ```yaml
-- id: time_range
-  task: set_time_range
+- id: preview
+  task: first_rows
   partial:
-    time_format: "%Y"
-    time_range_options:
-      default:
-        type: custom
-        since: '2001-01-01'
-        until: '2026-12-31'
-      alternatives: []
+    limit: 10
 ```
 
-Use literal values and leave `since`, `until` and `timezone` editable. Remove
-any date defaults from `rjsf-overrides` when opting in. The compiler validates
-the options against the task's argument type and writes them to
-`properties.time_range["ecoscope:time_range"]` in `rjsf.json`. The options
-do not appear as editable inputs or in `params.json`.
+A limit of zero fails compilation with an error identifying `preview` and
+`partial.limit`. The registry checks the declared type and its Pydantic
+constraints without calling the task or rewriting the value. This also works
+for arguments hidden from the form with `Field(exclude=True)`.
+
+Omitted arguments and unmarked parameters are unchanged. An explicit `null`
+is checked against the declared type. If a value contains an environment
+or task reference anywhere inside it, validation of that entire argument
+is deferred to runtime.
 
 ##### Variable references
 

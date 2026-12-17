@@ -8,16 +8,17 @@ import types
 from inspect import getmembers, ismodule
 from types import MappingProxyType
 
-# Import shared contracts from wt-contracts
+from pydantic import TypeAdapter
+from wt_contracts.registry import (
+    BoundPartial,
+    RegistryOutput,
+)
 from wt_contracts.registry import (
     RegistryEntry as ContractRegistryEntry,
 )
-from wt_contracts.registry import (
-    RegistryOutput,
-)
 
 from wt_registry.models import RegistryEntry
-from wt_registry.registry import get_registry, validate_argument
+from wt_registry.registry import get_registry, validate_partials
 
 
 def discover_public_paths(
@@ -215,6 +216,7 @@ def serialize_entries(
             function_name=entry.function_name,
             import_statement=import_statement,
             json_schema=entry.json_schema,  # Triggers lazy generation
+            validate_partials=list(entry.partial_annotations),
             declares_codec=entry.declares_codec,
             cache_declaration_error=entry.cache_declaration_error,
         )
@@ -356,10 +358,9 @@ def main() -> None:
     )
 
     parser.add_argument(
-        "--validate-argument",
-        nargs=2,
-        metavar=("FUNCTION", "ARGUMENT"),
-        help="Validate JSON on stdin against a registered argument and print its JSON value.",
+        "--validate-partials",
+        action="store_true",
+        help="Check bound task arguments from a JSON array on stdin.",
     )
 
     args = parser.parse_args()
@@ -379,9 +380,8 @@ def main() -> None:
                 print(f"Warning: Could not import {package}: {e}", file=sys.stderr)
 
     try:
-        if args.validate_argument:
-            function, argument = args.validate_argument
-            print(validate_argument(function, argument, sys.stdin.read()))
+        if args.validate_partials:
+            validate_partials(TypeAdapter(list[BoundPartial]).validate_json(sys.stdin.read()))
             return
 
         # Get registry

@@ -2,9 +2,24 @@
 
 import inspect
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 from wt_registry.exceptions import ValidationError
+
+
+@dataclass(frozen=True)
+class ValidatePartial:
+    """Validate a literal bound to this argument when compiling the workflow.
+
+    Attach the marker to the outermost Annotated type on a task parameter.
+    Omitted arguments and values containing runtime references are deferred.
+
+    Examples:
+        >>> from typing import Annotated
+        >>> def example(limit: Annotated[int, ValidatePartial()]) -> int:
+        ...     return limit
+    """
 
 
 def validate_function_signature(func: Callable[..., Any]) -> None:

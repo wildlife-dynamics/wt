@@ -29,6 +29,7 @@ from pydantic import (
 from pydantic import Tag as PydanticTag
 from pydantic.functional_validators import AfterValidator, BeforeValidator
 from rattler import MatchSpec
+from wt_contracts.registry import BoundPartial
 
 from wt_compiler._models import _AllowArbitraryAndForbidExtra, _AllowExtra, _ForbidExtra
 from wt_compiler.jsonschema import ReactJSONSchemaFormOverrides
@@ -69,6 +70,7 @@ class KnownTask(BaseModel):
     declares_codec: bool = Field(default=False, exclude=True)
     cache_declaration_error: str | None = Field(default=None, exclude=True)
     registry_key: str | None = Field(default=None, exclude=True)
+    validate_partials: list[str] = Field(default_factory=list, exclude=True)
 
     @property
     def anchor(self) -> str:
@@ -618,17 +620,21 @@ SpecId = Annotated[str, AfterValidator(_is_not_reserved), AfterValidator(_is_val
 ParallelOpArgNames = Annotated[list[KnownTaskArgName], BeforeValidator(_singleton_or_list_aslist)]
 
 
-def literal_partial(value: DictOrVarsOrInlineValue) -> Any:
+class _RuntimeReferenceError(Exception):
+    """A bound argument cannot be resolved at compile time."""
+
+
+def _literal_partial(value: DictOrVarsOrInlineValue) -> Any:
     """Unwrap a compile-time constant without evaluating generated Python."""
     match value:
         case InlineValue():
             return value.value
         case VariableValuesDict():
-            return {key: literal_partial(item) for key, item in value.value.items()}
+            return {key: _literal_partial(item) for key, item in value.value.items()}
         case VariableValuesList():
-            return [literal_partial(item) for item in value.value]
+            return [_literal_partial(item) for item in value.value]
         case _:
-            raise ValueError("Time range options must be literals, without variable references.")
+            raise _RuntimeReferenceError
 
 
 def _find_task_id_vars(
@@ -975,6 +981,27 @@ class TaskInstance(_ForbidExtra):
     def known_task(self) -> KnownTask:
         """Resolve the known_task_name to a KnownTask instance."""
         return _resolve_task_from_name_or_reference(self.known_task_name)
+
+    def bound_partials(self) -> list[BoundPartial]:
+        """Collect supplied, marked literals, deferring whole values with runtime references."""
+        task = self.known_task
+        result = []
+        for argument in task.validate_partials:
+            if argument not in self.partial:
+                continue
+            try:
+                value = _literal_partial(self.partial[argument])
+            except _RuntimeReferenceError:
+                continue
+            result.append(
+                BoundPartial(
+                    task_id=self.id,
+                    function=task.registry_key or task.importable_reference,
+                    argument=argument,
+                    value=value,
+                )
+            )
+        return result
 
     @model_validator(mode="after")
     def ensure_known_task(self) -> "TaskInstance":

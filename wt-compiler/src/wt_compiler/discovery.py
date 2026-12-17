@@ -9,7 +9,6 @@ direct Python import dependencies on task libraries.
 import asyncio
 import errno
 import importlib
-import json
 import platform as plat
 import shutil
 import subprocess
@@ -20,8 +19,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from pydantic import TypeAdapter
 from rattler import Channel, MatchSpec, Platform, VirtualPackage, install, solve
-from wt_contracts.registry import RegistryOutput
+from wt_contracts.registry import BoundPartial, RegistryOutput
 
 from wt_compiler.exceptions import (
     EnvironmentCreationError,
@@ -88,6 +88,7 @@ def _registry_output_to_known_tasks(
         known_task = KnownTask(
             importable_reference=importable_reference,
             registry_key=registry_key,
+            validate_partials=entry.validate_partials,
             tags=tags,
             registry_ref=0,
             json_schema=json_schema,
@@ -115,35 +116,25 @@ def registry_executable(env_path: Path) -> Path:
     return env_path / "bin" / "wt-registry"
 
 
-def validate_registry_argument(
-    executable: Path | None, task: KnownTask, argument: str, value: dict[str, Any]
-) -> dict[str, Any]:
-    """Validate a literal in the environment that registered the task."""
-    function = task.registry_key or task.importable_reference
-    payload = json.dumps(value)
+def validate_registry_partials(executable: Path | None, partials: list[BoundPartial]) -> None:
+    """Validate literals in one batch in the environment that registered the tasks."""
+    if not partials:
+        return
     if executable is None:
-        try:
-            from wt_registry.registry import (  # noqa: PLC0415  # optional in-process dependency
-                validate_argument,
-            )
-        except ImportError as exc:
-            raise ValueError(f"Validating {argument} requires wt-registry >= 0.3.2") from exc
-        output = validate_argument(function, argument, payload)
-    else:
-        result = subprocess.run(  # noqa: S603  # same executable as task discovery
-            [str(executable), "--validate-argument", function, argument],
-            input=payload,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode:
-            raise ValueError(f"Cannot validate {function}.{argument}: {result.stderr.strip()}")
-        output = result.stdout
-    validated = json.loads(output)
-    if not isinstance(validated, dict):
-        raise ValueError(f"Expected an object for {function}.{argument}")
-    return validated
+        from wt_registry.registry import validate_partials  # noqa: PLC0415  # optional hot extra
+
+        validate_partials(partials)
+        return
+
+    result = subprocess.run(  # noqa: S603  # same executable as task discovery
+        [str(executable), "--validate-partials"],
+        input=TypeAdapter(list[BoundPartial]).dump_json(partials).decode(),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        raise ValueError(f"Registry validation failed: {result.stderr.strip()}")
 
 
 async def discover_tasks_from_requirements(

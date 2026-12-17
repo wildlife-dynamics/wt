@@ -110,6 +110,10 @@ class RegistryEntry(BaseModel):
     function_name: str = Field(..., description="Function name")
     import_statement: str = Field(..., description="Complete import statement")
     json_schema: dict[str, object] = Field(..., description="JSON Schema for signature")
+    validate_partials: list[str] = Field(
+        default_factory=list,
+        description="Argument names opting into literal partial validation at compile time",
+    )
     declares_codec: bool = Field(
         default=False,
         description="Whether the return type declares a cache codec that resolves",
@@ -118,6 +122,15 @@ class RegistryEntry(BaseModel):
         default=None,
         description="Why the return type's codec declaration could not be resolved, if it could not",
     )
+
+
+class BoundPartial(BaseModel):
+    """A literal supplied in a task instance's partial section."""
+
+    task_id: str
+    function: str = Field(description="Fully qualified registry key, before public re-exports")
+    argument: str
+    value: object
 
 
 class RegistryOutput(BaseModel):

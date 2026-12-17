@@ -11,10 +11,11 @@ from typing import Annotated
 from unittest.mock import MagicMock, patch
 
 import pytest
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, WithJsonSchema, model_validator
+from wt_contracts.registry import BoundPartial
 
 import wt_registry.cli as cli_module
-from wt_registry import register
+from wt_registry import ValidatePartial, register
 from wt_registry.cli import (
     _traverse_module,
     auto_discover,
@@ -24,7 +25,7 @@ from wt_registry.cli import (
     serialize_entries,
 )
 from wt_registry.models import RegistryEntry, RegistryMetadata
-from wt_registry.registry import clear_registry, get_registry, register_entry, validate_argument
+from wt_registry.registry import clear_registry, get_registry, register_entry, validate_partials
 
 
 @pytest.fixture(autouse=True)
@@ -875,34 +876,61 @@ class Options(BaseModel):
         return self
 
 
-def test_validate_argument_without_calling_task(monkeypatch, capsys):
+def test_validate_hidden_argument_without_calling_task(monkeypatch, capsys):
     @register()
-    def example(hidden: Annotated[Options | None, Field(exclude=True)] = None) -> str:
+    def example(
+        public: str,
+        hidden: Annotated[
+            Options | None, Field(exclude=True), WithJsonSchema({}), ValidatePartial()
+        ] = None,
+    ) -> str:
         raise AssertionError("The registry must not execute tasks")
 
     name = next(iter(get_registry()))
-    monkeypatch.setattr(sys, "argv", ["wt-registry", "--validate-argument", name, "hidden"])
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"start":"2026-01-01","choices":[]}'))
-    main()
-    assert json.loads(capsys.readouterr().out) == {"start": "2026-01-01", "choices": []}
+    entry = serialize_entries(dict(get_registry())).entries[name]
+    assert entry.validate_partials == ["hidden"]
+    assert "hidden" not in json.dumps(entry.json_schema)
+    assert "ValidatePartial" not in json.dumps(entry.json_schema)
 
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"start":"2026-01-01"}'))
-    main()
-    assert json.loads(capsys.readouterr().out) == {"start": "2026-01-01"}
+    monkeypatch.setattr(sys, "argv", ["wt-registry", "--validate-partials"])
 
-    monkeypatch.setattr(sys, "stdin", io.StringIO('{"start":"2026-01-02"}'))
-    with pytest.raises(SystemExit, match="1"):
+    def invoke(*values):
+        batch = [
+            {"function": name, "task_id": "demo", "argument": "hidden", "value": value}
+            for value in values
+        ]
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(batch)))
         main()
-    assert "expected first of month" in capsys.readouterr().err
+
+    invoke(None, {"start": "2026-01-01", "choices": []}, {"start": "2026-01-01"})
+    assert capsys.readouterr().out == ""
+    with pytest.raises(SystemExit, match="1"):
+        invoke(None, {"start": "2026-01-02"})
+    error = capsys.readouterr().err
+    assert "demo" in error
+    assert "partial.hidden" in error
+    assert "expected first of month" in error
+
+    with pytest.raises(SystemExit, match="1"):
+        invoke({"start": "2026-01-01", "choices": [{"sensitive": "value"}]})
+    error = capsys.readouterr().err
+    assert "choices.0" in error
+    assert "sensitive" not in error
 
 
-def test_validate_unknown_argument():
+def test_constraint_and_marker_are_both_required():
     @register()
-    def example(x: int) -> int:
-        return x
+    def example(x: Annotated[int, ValidatePartial(), Field(gt=0)], y: int) -> int:
+        raise AssertionError("The registry must not execute tasks")
 
     name = next(iter(get_registry()))
-    with pytest.raises(ValueError, match="unknown"):
-        validate_argument(name, "unknown", "{}")
+    item = BoundPartial(function=name, task_id="demo", argument="x", value=1)
+    validate_partials([item])
+    for value in (None, 0, -1):
+        with pytest.raises(ValueError, match=r"demo.*partial[.]x"):
+            validate_partials([item.model_copy(update={"value": value})])
+    for arg in ("unknown", "y", "return"):
+        with pytest.raises(ValueError, match="does not declare"):
+            validate_partials([item.model_copy(update={"argument": arg})])
     with pytest.raises(ValueError, match="missing"):
-        validate_argument("missing", "x", "1")
+        validate_partials([item.model_copy(update={"function": "missing"})])
