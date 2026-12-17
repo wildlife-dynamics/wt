@@ -107,37 +107,36 @@ wt-compiler scaffold init --provider my-provider-name
 ### Basic Compilation
 
 ```python
-from wt_compiler import compile_workflow, Spec
-from rattler import MatchSpec
+import asyncio
+from wt_compiler import compile_workflow_from_yaml
 
-# Load a workflow specification
-spec = Spec.parse_file("workflow/spec.yaml")
-
-# Compile to artifacts
-artifacts = compile_workflow(
-    spec=spec,
-    spec_relpath="workflow/spec.yaml"
-)
-
-# Write artifacts to disk
+# Discover tasks and validate bound arguments in the same isolated environment.
+artifacts = asyncio.run(compile_workflow_from_yaml("workflow/spec.yaml"))
 artifacts.dump(clobber=True)
 ```
 
 ### Task Discovery
 
+`compile_workflow_from_yaml` discovers tasks from the specification's requirements
+and keeps the solved environment alive through compilation. Prefer this entry point
+over discovering tasks separately and then calling `compile_workflow`.
+
+For a resident environment with `wt-compiler[hot]` and the specification's task
+libraries installed, use the synchronous entry point:
+
 ```python
-from wt_compiler.discovery import discover_tasks_from_requirements
-from rattler import MatchSpec
+from wt_compiler import compile_workflow_from_env
 
-# Discover tasks from requirements
-requirements = [
-    MatchSpec("my-task-library>=1.0.0"),
-    MatchSpec("another-library>=2.0.0"),
-]
-
-tasks = discover_tasks_from_requirements(requirements)
-# Returns: dict[task_name, dict[module_path, KnownTask]]
+artifacts = compile_workflow_from_env(
+    "workflow/spec.yaml",
+    discover_packages=["my_task_library.tasks"],
+)
+artifacts.dump(clobber=True)
 ```
+
+This checks the installed requirements and validates marked bound arguments in
+process. The lower-level `compile_workflow` requires pre-populated tasks, a
+`merged_default_feature`, and access to their registry for partial validation.
 
 ### Workflow Specification Format
 

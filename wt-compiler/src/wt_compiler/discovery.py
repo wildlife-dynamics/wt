@@ -121,17 +121,23 @@ def validate_registry_partials(executable: Path | None, partials: list[BoundPart
     """Validate literals in one batch in the environment that registered the tasks."""
     if not partials:
         return
-    # Both modes require lossless JSON literals. Pydantic's default JSON serializer
-    # would silently turn NaN and infinities into null in the isolated mode.
-    batch = []
-    for partial in partials:
-        try:
-            batch.append(json.dumps(partial.model_dump(), allow_nan=False))
-        except (TypeError, ValueError):
-            raise ValueError(f"{partial.context}: expected a finite JSON literal") from None
+    # stdlib JSON preserves NaN and infinities for the registry's JSON parser;
+    # Pydantic's default JSON serializer would rewrite them as null.
+    batch = [json.dumps(partial.model_dump()) for partial in partials]
 
     if executable is None:
-        from wt_registry.registry import validate_partials  # noqa: PLC0415  # optional hot extra
+        try:
+            from wt_registry.registry import (  # noqa: PLC0415  # optional hot extra
+                validate_partials,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"wt_registry", "wt_registry.registry"}:
+                raise
+            raise ValueError(
+                "This spec binds a literal to a ValidatePartial() argument; "
+                "pass registry_executable or discover tasks in-process with wt-compiler[hot]. "
+                "Use compile_workflow_from_yaml for isolated discovery."
+            ) from None
 
         validate_partials(partials)
         return

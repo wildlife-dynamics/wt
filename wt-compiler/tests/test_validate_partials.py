@@ -2,6 +2,8 @@
 
 import ast
 import json
+import math
+import sys
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -10,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 from pydantic import Field
+from wt_contracts.registry import BoundPartial
 from wt_registry import ValidatePartial, register
 
 from wt_compiler.compiler import DagCompiler, compile_workflow_from_yaml
@@ -184,14 +187,81 @@ workflow:
     assert not executables[0].exists()
 
 
+def numeric(
+    number: Annotated[float, ValidatePartial()],
+    positive: Annotated[float, Field(gt=0), ValidatePartial()],
+    nullable: Annotated[int | None, ValidatePartial()],
+    finite: Annotated[float, Field(allow_inf_nan=False), ValidatePartial()],
+) -> None:
+    raise AssertionError("Validation must not call the task")
+
+
 @pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")])
-@pytest.mark.parametrize("executable", [None, Path("isolated-registry")])
-def test_non_finite_values_are_never_rewritten_as_null(number, executable):
-    dc = compiler({"options": {"numbers": [number]}, "unmarked": number})
-    values = dc.spec.flat_workflow[-1].bound_partials()
-    with pytest.raises(ValueError, match=r"preview.*partial[.]options.*finite JSON"):
-        validate_registry_partials(executable, values)
+@pytest.mark.parametrize("isolated", [False, True])
+def test_non_finite_values_are_never_rewritten_as_null(number, isolated, tmp_path):
+    register()(numeric)
+    populate_known_tasks_in_process()
+    executable = None
+    if isolated:
+        executable = tmp_path / "registry"
+        executable.write_text(
+            f"#!{sys.executable}\n"
+            "import sys\n"
+            f"sys.path.insert(0, {str(Path(__file__).parent)!r})\n"
+            "from test_validate_partials import numeric\n"
+            "from wt_registry import register\n"
+            "from wt_registry.cli import main\n"
+            f"numeric.__module__ = {__name__!r}\n"
+            "register()(numeric)\n"
+            "main()\n"
+        )
+        executable.chmod(0o755)
+
+    task = compiler({}).spec.flat_workflow[-1]
+
+    def validate(argument, value):
+        validate_registry_partials(
+            executable,
+            [
+                BoundPartial(
+                    task_id=task.id, function=f"{__name__}.numeric", argument=argument, value=value
+                )
+            ],
+        )
+
+    # The registry accepts non-finite floats, but rejects them for nullable ints.
+    # Rewriting to null would reverse both outcomes.
+    validate("number", number)
+    validate("nullable", None)
+    validate("positive", 1.5)
+    validate("finite", 1.5)
+    with pytest.raises(ValueError, match="finite_number"):
+        validate("nullable", number)
+    with pytest.raises(ValueError, match="finite_number"):
+        validate("finite", number)
+    if number > 0:
+        validate("positive", number)
+    else:
+        with pytest.raises(ValueError, match="greater_than"):
+            validate("positive", number)
+
+    # Also verify the nested, unconstrained transport retains each exact float.
+    values = compiler({"options": {"numbers": [number]}}).spec.flat_workflow[-1].bound_partials()
+    with patch("wt_compiler.discovery.subprocess.run") as run:
+        run.return_value = CompletedProcess([], 0)
+        validate_registry_partials(Path("registry"), values)
+    transported = json.loads(run.call_args.kwargs["input"])[0]["value"]["numbers"][0]
+    assert math.isnan(transported) if math.isnan(number) else transported == number
     assert compiler({"unmarked": number}).spec.flat_workflow[-1].bound_partials() == []
+
+
+def test_missing_hot_registry_explains_supported_entry_points():
+    items = compiler({"limit": 1}).spec.flat_workflow[-1].bound_partials()
+    with (
+        patch.dict(sys.modules, {"wt_registry.registry": None}),
+        pytest.raises(ValueError, match=r"pass registry_executable.*compile_workflow_from_yaml"),
+    ):
+        validate_registry_partials(None, items)
 
 
 @pytest.mark.parametrize(
