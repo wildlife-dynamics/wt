@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 
 [[package]]
@@ -872,6 +872,7 @@ dev = [
     { name = "pytest-cov" },
     { name = "ruff" },
     { name = "types-jsonschema" },
+    { name = "wt-registry" },
     { name = "wt-task" },
 ]
 
@@ -894,7 +895,7 @@ requires-dist = [
     { name = "tomli-w", specifier = ">=1.0.0" },
     { name = "types-jsonschema", marker = "extra == 'dev'" },
     { name = "wt-contracts", editable = "../wt-contracts" },
-    { name = "wt-registry", marker = "extra == 'hot'", specifier = ">=0.3.0,<1.0.0" },
+    { name = "wt-registry", marker = "extra == 'hot'", editable = "../wt-registry" },
 ]
 provides-extras = ["hot", "dev"]
 
@@ -908,6 +909,7 @@ dev = [
     { name = "pytest-cov", specifier = ">=4.0.0" },
     { name = "ruff", specifier = ">=0.1.0" },
     { name = "types-jsonschema" },
+    { name = "wt-registry", editable = "../wt-registry" },
     { name = "wt-task", editable = "../wt-task" },
 ]
 
@@ -936,15 +938,25 @@ dev = [
 
 [[package]]
 name = "wt-registry"
-version = "0.3.0"
-source = { registry = "https://pypi.org/simple" }
+source = { editable = "../wt-registry" }
 dependencies = [
     { name = "pydantic" },
     { name = "wt-contracts" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/62/b5/172e46185c51f80ef26ce4a467f512fb37d8452e221f85fd2642912c5237/wt_registry-0.3.0.tar.gz", hash = "sha256:40144a432986d7bea6410b6fcedc21dd3c8bbde3cc5275623b7a096769b2caa8", size = 103824, upload-time = "2026-11-03T18:24:38.925Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/8b/79/e960f4356bace9b8487db6bba0bc04aff81ae496dbc0dda8146952cfd385/wt_registry-0.3.0-py3-none-any.whl", hash = "sha256:9ffe91ef5ea446a5b503b6ed8e91c0fea86fa0d0287d9736b9ad7cb341b7dfdc", size = 17376, upload-time = "2026-11-03T18:24:37.886Z" },
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.0.0,<3.0.0" },
+    { name = "wt-contracts", editable = "../wt-contracts" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.0.0" },
+    { name = "pre-commit", specifier = ">=3.0.0" },
+    { name = "pytest", specifier = ">=7.0.0" },
+    { name = "pytest-cov", specifier = ">=4.0.0" },
+    { name = "ruff", specifier = ">=0.1.0" },
 ]
 
 [[package]]

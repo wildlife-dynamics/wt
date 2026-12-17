@@ -91,6 +91,7 @@ class TestRegistryEntry:
         assert entry.module_path == "mypackage.tasks._internal"
         assert entry.public_module_path == "mypackage.tasks"
         assert entry.metadata.title == "Test"
+        assert entry.validate_partials == []
 
     def test_entry_with_complex_schema(self) -> None:
         """Test entry with complex JSON schema."""

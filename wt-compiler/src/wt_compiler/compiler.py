@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import pathlib
+import tempfile
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
@@ -35,6 +36,8 @@ from wt_compiler.artifacts import (
 from wt_compiler.discovery import (
     populate_known_tasks,
     populate_known_tasks_in_process,
+    registry_executable,
+    validate_registry_partials,
 )
 from wt_compiler.env_overrides import load_env_overrides_file
 from wt_compiler.formatting import ruff_formatted
@@ -409,6 +412,7 @@ class DagCompiler(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     spec: Spec
+    registry_executable: Path | None = Field(default=None, exclude=True)
     env_overrides: PixiTomlFragment | None = Field(default=None, exclude=True)
     installed_requirement_names: set[str] = Field(default_factory=set, exclude=True)
     variant: str | None = None
@@ -1105,6 +1109,10 @@ class DagCompiler(BaseModel):
             >>> # compiler = DagCompiler(spec=spec)  # doctest: +SKIP
             >>> # artifacts = compiler.compile("path/to/spec.yaml")  # doctest: +SKIP
         """
+        validate_registry_partials(
+            self.registry_executable,
+            [bound for task in self.spec.flat_workflow for bound in task.bound_partials()],
+        )
         if self.caching_enabled:
             self.log_cacheability_report()
         if self.caching == "strict":
@@ -1460,7 +1468,10 @@ async def compile_workflow_from_yaml(
     if env_overrides_path is not None:
         env_overrides = load_env_overrides_file(env_overrides_path)
 
-    with spinner(progress) as sp:
+    with (
+        spinner(progress) as sp,
+        tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as scratch,
+    ):
         # Phase 1: Parse requirements from YAML
         sp.update("Parsing requirements...")
         parsed_reqs = _parse_requirements_from_yaml(yaml_path)
@@ -1558,6 +1569,7 @@ async def compile_workflow_from_yaml(
             match_specs,
             channels=unique_channels,
             pypi_requirements=discovery_pypi or None,
+            _scratch_dir=scratch,
             on_progress=sp.update,
         )
         records = discovery_result.records
@@ -1578,6 +1590,7 @@ async def compile_workflow_from_yaml(
         return compile_workflow(
             spec,
             spec_relpath,
+            registry_executable=registry_executable(Path(scratch) / "env"),
             env_overrides=env_overrides,
             merged_default_feature=merged_default,
             installed_requirements=installed_requirements,

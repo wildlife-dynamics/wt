@@ -318,6 +318,40 @@ field) can only come from the spec, so it must be bound here, or by `map` or
 When the compiled workflow runs, these arguments are passed to the task
 function via its `.partial()` method — they are fixed for every invocation.
 
+##### Validating literal partial arguments
+
+A task author can opt an argument into compile-time validation by putting
+`ValidatePartial()` on its outermost `Annotated` type.
+
+```python
+from typing import Annotated
+
+from pydantic import Field
+from wt_registry import ValidatePartial, register
+
+
+@register()
+def first_rows(limit: Annotated[int, Field(gt=0), ValidatePartial()]) -> int:
+    return limit
+```
+
+```yaml
+- id: preview
+  task: first_rows
+  partial:
+    limit: 10
+```
+
+A limit of zero fails compilation with an error identifying `preview` and
+`partial.limit`. The registry checks the declared type and its Pydantic
+constraints without calling the task or rewriting the value. This also works
+for arguments hidden from the form with `Field(exclude=True)`.
+
+Omitted arguments and unmarked parameters are unchanged. An explicit `null`
+is checked against the declared type. If a value contains an environment
+or task reference anywhere inside it, validation of that entire argument
+is deferred to runtime.
+
 ##### Variable references
 
 Values in `partial` (and in `map`/`mapvalues` `argvalues`) can reference

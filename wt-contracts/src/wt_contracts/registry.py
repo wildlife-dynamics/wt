@@ -7,7 +7,10 @@ communication across package boundaries.
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import get_args
+
+from pydantic import BaseModel, Field, field_validator
+from pydantic_core.core_schema import ErrorType
 
 
 class RegistryMetadata(BaseModel):
@@ -110,6 +113,10 @@ class RegistryEntry(BaseModel):
     function_name: str = Field(..., description="Function name")
     import_statement: str = Field(..., description="Complete import statement")
     json_schema: dict[str, object] = Field(..., description="JSON Schema for signature")
+    validate_partials: list[str] = Field(
+        default_factory=list,
+        description="Argument names opting into literal partial validation at compile time",
+    )
     declares_codec: bool = Field(
         default=False,
         description="Whether the return type declares a cache codec that resolves",
@@ -118,6 +125,37 @@ class RegistryEntry(BaseModel):
         default=None,
         description="Why the return type's codec declaration could not be resolved, if it could not",
     )
+
+
+class BoundPartial(BaseModel):
+    """A literal supplied in a task instance's partial section."""
+
+    task_id: str
+    function: str = Field(description="Fully qualified registry key, before public re-exports")
+    argument: str
+    value: object
+
+    @property
+    def context(self) -> str:
+        """Identify this binding without including its submitted value."""
+        return f"Task {self.task_id!r} ({self.function}), partial.{self.argument}"
+
+
+class PartialFailure(BaseModel):
+    """Report the failed binding by batch position and a standard Pydantic error code."""
+
+    index: int = Field(ge=0)
+    code: str
+
+    @field_validator("code")
+    @classmethod
+    def known_code(cls, code: str) -> str:
+        """Only expose built-in codes. Custom error codes may contain submitted input."""
+        return code if code in get_args(ErrorType) else "value_error"
+
+    def describe(self, partials: list[BoundPartial]) -> str:
+        """Build the diagnostic from the original task and argument names."""
+        return f"{partials[self.index].context}: invalid literal ({self.code})"
 
 
 class RegistryOutput(BaseModel):

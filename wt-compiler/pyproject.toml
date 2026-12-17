@@ -71,6 +71,8 @@ dev = [
     # The compiler emits code that imports wt-task; the end-to-end cache test
     # executes a generated DAG, so it needs the real runtime, not a stub.
     "wt-task",
+    # Verify the hot compiler against the sibling registry before publishing.
+    "wt-registry",
 ]
 
 [tool.setuptools.packages.find]
@@ -93,6 +95,7 @@ git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--mat
 # Published packages will reference PyPI version normally
 wt-contracts = { path = "../wt-contracts", editable = true }
 wt-task = { path = "../wt-task", editable = true }
+wt-registry = { path = "../wt-registry", editable = true }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -110,15 +113,6 @@ python_version = "3.12"
 warn_return_any = true
 warn_unused_configs = true
 disallow_untyped_defs = true
-
-# wt-registry is the optional `hot` extra, imported lazily only by the
-# in-process ("hot registry") discovery path, so it is absent when mypy runs here.
-[[tool.mypy.overrides]]
-module = [
-    "wt_registry",
-    "wt_registry.*",
-]
-ignore_missing_imports = true
 
 [tool.ruff]
 line-length = 100

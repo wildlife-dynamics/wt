@@ -2,15 +2,21 @@
 # ruff: noqa: SIM117  # nested with-blocks read clearer here
 
 import importlib
+import io
 import json
 import sys
 import types
+from datetime import date
+from typing import Annotated, Literal
 from unittest.mock import MagicMock, patch
 
 import pytest
+from pydantic import AfterValidator, BaseModel, Field, WithJsonSchema, model_validator
+from pydantic_core import PydanticCustomError
+from wt_contracts.registry import BoundPartial
 
 import wt_registry.cli as cli_module
-from wt_registry import register
+from wt_registry import ValidatePartial, register
 from wt_registry.cli import (
     _traverse_module,
     auto_discover,
@@ -20,7 +26,7 @@ from wt_registry.cli import (
     serialize_entries,
 )
 from wt_registry.models import RegistryEntry, RegistryMetadata
-from wt_registry.registry import clear_registry, get_registry, register_entry
+from wt_registry.registry import clear_registry, get_registry, register_entry, validate_partials
 
 
 @pytest.fixture(autouse=True)
@@ -858,3 +864,172 @@ class TestAutoDiscover:
         data = json.loads(captured.out)
         assert isinstance(data, dict)
         assert "entries" in data
+
+
+class Options(BaseModel):
+    start: date
+    choices: list[str] | None = None
+
+    @model_validator(mode="after")
+    def check_date(self):
+        if self.start.day != 1:
+            raise ValueError("expected first of month")
+        return self
+
+
+def test_validate_hidden_argument_without_calling_task(monkeypatch, capsys):
+    @register()
+    def example(
+        public: str,
+        hidden: Annotated[
+            Options | None, Field(exclude=True), WithJsonSchema({}), ValidatePartial()
+        ] = None,
+    ) -> str:
+        raise AssertionError("The registry must not execute tasks")
+
+    name = next(iter(get_registry()))
+    entry = serialize_entries(dict(get_registry())).entries[name]
+    assert entry.validate_partials == ["hidden"]
+    assert "hidden" not in json.dumps(entry.json_schema)
+    assert "ValidatePartial" not in json.dumps(entry.json_schema)
+
+    monkeypatch.setattr(sys, "argv", ["wt-registry", "--validate-partials"])
+
+    def invoke(*values):
+        batch = [
+            {"function": name, "task_id": "demo", "argument": "hidden", "value": value}
+            for value in values
+        ]
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(batch)))
+        main()
+
+    invoke(None, {"start": "2026-01-01", "choices": []}, {"start": "2026-01-01"})
+    assert capsys.readouterr().out == ""
+    with pytest.raises(SystemExit, match="1"):
+        invoke(None, {"start": "2026-01-02"})
+    error = capsys.readouterr().err
+    assert "demo" in error
+    assert "partial.hidden" in error
+    assert "value_error" in error
+
+    with pytest.raises(SystemExit, match="1"):
+        invoke({"start": "2026-01-01", "choices": [{"sensitive": "value"}]})
+    error = capsys.readouterr().err
+    assert "string_type" in error
+    assert "sensitive" not in error
+
+
+def test_constraint_and_marker_are_both_required():
+    @register()
+    def example(x: Annotated[int, ValidatePartial(), Field(gt=0)], y: int) -> int:
+        raise AssertionError("The registry must not execute tasks")
+
+    name = next(iter(get_registry()))
+    item = BoundPartial(function=name, task_id="demo", argument="x", value=1)
+    validate_partials([item])
+    for value in (None, 0, -1):
+        with pytest.raises(ValueError, match=r"demo.*partial[.]x"):
+            validate_partials([item.model_copy(update={"value": value})])
+    for arg in ("unknown", "y", "return"):
+        with pytest.raises(ValueError, match="does not declare"):
+            validate_partials([item.model_copy(update={"argument": arg})])
+    with pytest.raises(ValueError, match="missing"):
+        validate_partials([item.model_copy(update={"function": "missing"})])
+
+
+class Red(BaseModel):
+    kind: Literal["red"] = "red"
+    value: int
+
+
+class Blue(BaseModel):
+    kind: Literal["blue"] = "blue"
+    value: int
+
+
+def test_discriminated_union_retains_required_tag_and_nested_forward_references():
+    @register()
+    def paint(
+        color: Annotated[Red | Blue, Field(discriminator="kind"), ValidatePartial()],
+        detail: Annotated["Red", ValidatePartial()],
+    ) -> int:
+        raise AssertionError("The registry must not execute tasks")
+
+    name = next(iter(get_registry()))
+    assert serialize_entries(dict(get_registry())).entries[name].validate_partials == [
+        "color",
+        "detail",
+    ]
+    color = BoundPartial(
+        function=name, task_id="demo", argument="color", value={"kind": "blue", "value": 2}
+    )
+    detail = BoundPartial(function=name, task_id="demo", argument="detail", value={"value": 2})
+    validate_partials([color, detail])
+    with pytest.raises(ValueError, match="union_tag_not_found"):
+        validate_partials([color.model_copy(update={"value": {"value": 2}})])
+    with pytest.raises(ValueError, match=r"demo.*partial[.]detail.*int_parsing"):
+        validate_partials([detail.model_copy(update={"value": {"value": "wrong"}})])
+
+
+def test_hidden_optional_arbitrary_type():
+    class Opaque:
+        pass
+
+    @register()
+    def example(
+        opt: Annotated[
+            Opaque | None, WithJsonSchema({}), Field(exclude=True), ValidatePartial()
+        ] = None,
+    ) -> str:
+        raise AssertionError("The registry must not execute tasks")
+
+    name = next(iter(get_registry()))
+    assert serialize_entries(dict(get_registry())).entries[name].validate_partials == ["opt"]
+    item = BoundPartial(function=name, task_id="demo", argument="opt", value=None)
+    validate_partials([item])
+    with pytest.raises(ValueError, match="is_instance_of"):
+        validate_partials([item.model_copy(update={"value": "not an instance"})])
+
+
+@pytest.mark.parametrize(
+    ("argument", "value", "category"),
+    [
+        ("color", {"kind": "private-tag", "value": 1}, "union_tag_invalid"),
+        ("mapping", {"private-key": "private-data"}, "int_parsing"),
+        ("custom", "private-code", "value_error"),
+        ("custom", "private-runtime", "value_error"),
+        ("custom", "private-message", "value_error"),
+    ],
+)
+def test_diagnostics_never_expose_supplied_values_or_keys(
+    monkeypatch, capsys, argument, value, category
+):
+    def reject(text):
+        if text == "private-code":
+            raise PydanticCustomError(text, text)
+        if text == "private-runtime":
+            raise RuntimeError(text)
+        raise ValueError(text)
+
+    @register()
+    def example(
+        color: Annotated[Red | Blue, Field(discriminator="kind"), ValidatePartial()],
+        mapping: Annotated[dict[str, int], ValidatePartial()],
+        custom: Annotated[str, AfterValidator(reject), ValidatePartial()],
+    ) -> str:
+        raise AssertionError("The registry must not execute tasks")
+
+    name = next(iter(get_registry()))
+    item = BoundPartial(function=name, task_id="preview", argument=argument, value=value)
+    with pytest.raises(ValueError, match=rf"preview.*partial[.]{argument}.*{category}") as error:
+        validate_partials([item])
+    assert "private-" not in str(error.value)
+
+    monkeypatch.setattr(sys, "argv", ["wt-registry", "--validate-partials"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps([item.model_dump()])))
+    with pytest.raises(SystemExit, match="1"):
+        main()
+    output = capsys.readouterr()
+    assert json.loads(output.out) == {"index": 0, "code": category}
+    assert str(error.value) in output.err
+    assert "private-" not in output.err

@@ -1,5 +1,6 @@
 """Pydantic models for registry metadata and entries."""
 
+from inspect import get_annotations
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
@@ -10,7 +11,7 @@ from wt_contracts.registry import RegistryMetadata
 
 from wt_registry.exceptions import SchemaGenerationError
 from wt_registry.jsonschema import jsonschema_from_task_func
-from wt_registry.validation import validate_function_signature
+from wt_registry.validation import ValidatePartial, validate_function_signature
 
 # Re-export for backward compatibility
 __all__ = ["RegistryEntry", "RegistryMetadata"]
@@ -59,6 +60,19 @@ class RegistryEntry(BaseModel):
     module_path: str = Field(..., description="Full module path (e.g., 'mypackage.tasks')")
     function_name: str = Field(..., description="Function name (e.g., 'calculate_mean')")
     _func_ref: Any = PrivateAttr(default=None)
+
+    @property
+    def partial_annotations(self) -> dict[str, Any]:
+        """Read marked types from the callable, including arguments hidden from JSON Schema."""
+        return {
+            name: annotation
+            for name, annotation in get_annotations(self._func_ref, eval_str=True).items()
+            if name != "return"
+            and any(
+                isinstance(item, ValidatePartial)
+                for item in getattr(annotation, "__metadata__", ())
+            )
+        }
 
     @property
     def json_schema(self) -> dict[str, Any]:

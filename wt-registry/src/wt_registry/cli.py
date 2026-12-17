@@ -8,16 +8,17 @@ import types
 from inspect import getmembers, ismodule
 from types import MappingProxyType
 
-# Import shared contracts from wt-contracts
+from pydantic import TypeAdapter, ValidationError
+from wt_contracts.registry import (
+    BoundPartial,
+    RegistryOutput,
+)
 from wt_contracts.registry import (
     RegistryEntry as ContractRegistryEntry,
 )
-from wt_contracts.registry import (
-    RegistryOutput,
-)
 
 from wt_registry.models import RegistryEntry
-from wt_registry.registry import get_registry
+from wt_registry.registry import InvalidPartialError, get_registry, validate_partials
 
 
 def discover_public_paths(
@@ -215,6 +216,7 @@ def serialize_entries(
             function_name=entry.function_name,
             import_statement=import_statement,
             json_schema=entry.json_schema,  # Triggers lazy generation
+            validate_partials=list(entry.partial_annotations),
             declares_codec=entry.declares_codec,
             cache_declaration_error=entry.cache_declaration_error,
         )
@@ -355,6 +357,12 @@ def main() -> None:
         "Use dotted module paths like 'mypackage.tasks' to import specific submodules.",
     )
 
+    parser.add_argument(
+        "--validate-partials",
+        action="store_true",
+        help="Check bound task arguments from a JSON array on stdin.",
+    )
+
     args = parser.parse_args()
 
     # Auto-discover task modules via entry points
@@ -372,6 +380,18 @@ def main() -> None:
                 print(f"Warning: Could not import {package}: {e}", file=sys.stderr)
 
     try:
+        if args.validate_partials:
+            try:
+                partials = TypeAdapter(list[BoundPartial]).validate_json(sys.stdin.read())
+            except ValidationError:
+                raise ValueError("Invalid partial validation request") from None
+            try:
+                validate_partials(partials)
+            except InvalidPartialError as exc:
+                print(exc.failure.model_dump_json())
+                raise
+            return
+
         # Get registry
         registry = get_registry()
 

@@ -9,17 +9,20 @@ direct Python import dependencies on task libraries.
 import asyncio
 import errno
 import importlib
+import json
 import platform as plat
 import shutil
 import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from pydantic import ValidationError
 from rattler import Channel, MatchSpec, Platform, VirtualPackage, install, solve
-from wt_contracts.registry import RegistryOutput
+from wt_contracts.registry import BoundPartial, PartialFailure, RegistryOutput
 
 from wt_compiler.exceptions import (
     EnvironmentCreationError,
@@ -68,7 +71,7 @@ def _registry_output_to_known_tasks(
     """
     discovered_tasks: dict[str, dict[str, KnownTask]] = {}
 
-    for entry in registry_output.entries.values():
+    for registry_key, entry in registry_output.entries.items():
         # entry is typed as RegistryEntry from wt-contracts
         # Use public_module_path for imports (via __init__.py re-exports)
         public_module_path = entry.public_module_path
@@ -85,6 +88,8 @@ def _registry_output_to_known_tasks(
         # Create KnownTask from typed RegistryEntry
         known_task = KnownTask(
             importable_reference=importable_reference,
+            registry_key=registry_key,
+            validate_partials=entry.validate_partials,
             tags=tags,
             registry_ref=0,
             json_schema=json_schema,
@@ -105,12 +110,62 @@ def _registry_output_to_known_tasks(
     return discovered_tasks
 
 
+def registry_executable(env_path: Path) -> Path:
+    """Locate the registry executable in a discovery environment."""
+    if sys.platform == "win32":
+        return env_path / "Scripts" / "wt-registry.exe"
+    return env_path / "bin" / "wt-registry"
+
+
+def validate_registry_partials(executable: Path | None, partials: list[BoundPartial]) -> None:
+    """Validate literals in one batch in the environment that registered the tasks."""
+    if not partials:
+        return
+    # stdlib JSON preserves NaN and infinities for the registry's JSON parser;
+    # Pydantic's default JSON serializer would rewrite them as null.
+    batch = [json.dumps(partial.model_dump()) for partial in partials]
+
+    if executable is None:
+        try:
+            from wt_registry.registry import (  # noqa: PLC0415  # optional hot extra
+                validate_partials,
+            )
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"wt_registry", "wt_registry.registry"}:
+                raise
+            raise ValueError(
+                "This spec binds a literal to a ValidatePartial() argument; "
+                "pass registry_executable or discover tasks in-process with wt-compiler[hot]. "
+                "Use compile_workflow_from_yaml for isolated discovery."
+            ) from None
+
+        validate_partials(partials)
+        return
+
+    result = subprocess.run(  # noqa: S603  # same executable as task discovery
+        [str(executable), "--validate-partials"],
+        input="[" + ",".join(batch) + "]",
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode:
+        # Never forward untrusted stderr or messages from task validators.
+        try:
+            failure = PartialFailure.model_validate_json(result.stdout)
+            message = failure.describe(partials)
+        except (ValidationError, IndexError):
+            message = "Registry validation failed for " + ", ".join(p.context for p in partials)
+        raise ValueError(message)
+
+
 async def discover_tasks_from_requirements(
     requirements: list[MatchSpec],
     channels: list[Channel] | None = None,
     platform: Platform | None = None,
     pypi_requirements: list[PyPIRequirement] | None = None,
     on_progress: Callable[[str], None] | None = None,
+    _scratch_dir: str | None = None,
 ) -> DiscoveryResult:
     """Discover tasks by creating an ephemeral rattler environment.
 
@@ -170,7 +225,13 @@ async def discover_tasks_from_requirements(
         if "uv" not in existing_names:
             requirements = [*requirements, MatchSpec("uv")]
 
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmpdir:
+    # The compiler can own the temporary directory to keep the exact solved
+    # registry alive through argument validation. Standalone discovery cleans up here.
+    with (
+        nullcontext(_scratch_dir)
+        if _scratch_dir is not None
+        else tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+    ) as tmpdir:
         env_path = Path(tmpdir) / "env"
 
         # Use py-rattler native API to solve and install packages
@@ -230,11 +291,7 @@ async def discover_tasks_from_requirements(
                     stderr=uv_result.stderr,
                 )
 
-        # Determine the executable path based on platform
-        if sys.platform == "win32":
-            wt_registry_exe = env_path / "Scripts" / "wt-registry.exe"
-        else:
-            wt_registry_exe = env_path / "bin" / "wt-registry"
+        wt_registry_exe = registry_executable(env_path)
 
         # Check if wt-registry executable exists
         if not wt_registry_exe.exists():
