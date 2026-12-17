@@ -54,7 +54,7 @@ def compiler(partial):
 
 def test_invalid_literal_fails_hot_compilation():
     dc = compiler({"limit": 0})
-    with pytest.raises(ValueError, match=r"preview.*partial[.]limit.*greater than 0"):
+    with pytest.raises(ValueError, match=r"preview.*partial[.]limit.*greater_than"):
         dc.compile("spec.yaml", merged_default_feature=FeatureSection())
 
 
@@ -167,12 +167,45 @@ workflow:
             {"task_id": "second", "function": function, "argument": "limit", "value": 0},
             {"task_id": "second", "function": function, "argument": "options", "value": None},
         ]
-        return CompletedProcess(args, 1, stderr="second partial.limit: expected positive")
+        return CompletedProcess(
+            args,
+            1,
+            stdout=json.dumps({"index": 1, "code": "greater_than"}),
+            stderr="private-output",
+        )
 
     monkeypatch.setattr("wt_compiler.discovery._create_environment", install)
     monkeypatch.setattr("wt_compiler.discovery.subprocess", SimpleNamespace(run=invoke))
-    with pytest.raises(ValueError, match=r"second partial[.]limit: expected positive"):
+    with pytest.raises(ValueError, match=r"second.*partial[.]limit.*greater_than") as exc:
         await compile_workflow_from_yaml(spec_path)
+    assert "private" not in str(exc.value)
     assert len(executables) == 2
     assert executables[0] == executables[1]
     assert not executables[0].exists()
+
+
+@pytest.mark.parametrize("number", [float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("executable", [None, Path("isolated-registry")])
+def test_non_finite_values_are_never_rewritten_as_null(number, executable):
+    dc = compiler({"options": {"numbers": [number]}, "unmarked": number})
+    values = dc.spec.flat_workflow[-1].bound_partials()
+    with pytest.raises(ValueError, match=r"preview.*partial[.]options.*finite JSON"):
+        validate_registry_partials(executable, values)
+    assert compiler({"unmarked": number}).spec.flat_workflow[-1].bound_partials() == []
+
+
+@pytest.mark.parametrize(
+    "output",
+    [
+        "private-text",
+        '{"index": 0, "code": "private-code"}',
+        '{"index": 999, "code": "value_error"}',
+    ],
+)
+def test_isolated_validation_never_forwards_arbitrary_output(output):
+    items = compiler({"limit": 0}).spec.flat_workflow[-1].bound_partials()
+    with patch("wt_compiler.discovery.subprocess.run") as run:
+        run.return_value = CompletedProcess([], 1, stdout=output, stderr="private-message")
+        with pytest.raises(ValueError, match=r"preview.*partial[.]limit") as error:
+            validate_registry_partials(Path("isolated-registry"), items)
+    assert "private" not in str(error.value)

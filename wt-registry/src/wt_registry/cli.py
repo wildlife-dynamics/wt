@@ -8,7 +8,7 @@ import types
 from inspect import getmembers, ismodule
 from types import MappingProxyType
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from wt_contracts.registry import (
     BoundPartial,
     RegistryOutput,
@@ -18,7 +18,7 @@ from wt_contracts.registry import (
 )
 
 from wt_registry.models import RegistryEntry
-from wt_registry.registry import get_registry, validate_partials
+from wt_registry.registry import InvalidPartialError, get_registry, validate_partials
 
 
 def discover_public_paths(
@@ -381,7 +381,15 @@ def main() -> None:
 
     try:
         if args.validate_partials:
-            validate_partials(TypeAdapter(list[BoundPartial]).validate_json(sys.stdin.read()))
+            try:
+                partials = TypeAdapter(list[BoundPartial]).validate_json(sys.stdin.read())
+            except ValidationError:
+                raise ValueError("Invalid partial validation request") from None
+            try:
+                validate_partials(partials)
+            except InvalidPartialError as exc:
+                print(exc.failure.model_dump_json())
+                raise
             return
 
         # Get registry

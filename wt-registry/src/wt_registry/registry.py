@@ -4,9 +4,8 @@ import json
 import types
 from types import MappingProxyType
 
-from pydantic import TypeAdapter, ValidationError
-from pydantic.fields import FieldInfo
-from wt_contracts.registry import BoundPartial
+from pydantic import ConfigDict, ValidationError, create_model
+from wt_contracts.registry import BoundPartial, PartialFailure
 
 from wt_registry.exceptions import DuplicateRegistrationError
 from wt_registry.models import RegistryEntry
@@ -98,28 +97,44 @@ def get_registry() -> MappingProxyType[str, RegistryEntry]:
     return types.MappingProxyType(_GLOBAL_REGISTRY)
 
 
+class InvalidPartialError(ValueError):
+    """A failed validation with a safe machine-readable diagnostic for the CLI."""
+
+    def __init__(self, partials: list[BoundPartial], index: int, code: str) -> None:
+        """Keep only a batch index and safe error category for isolated validation."""
+        self.failure = PartialFailure(index=index, code=code)
+        super().__init__(self.failure.describe(partials))
+
+
 def validate_partials(partials: list[BoundPartial]) -> None:
     """Check marked literals against the registered types without calling the tasks."""
     registry = get_registry()
-    for partial in partials:
-        context = f"Task {partial.task_id!r} ({partial.function}), partial.{partial.argument}"
+    for index, partial in enumerate(partials):
+        context = partial.context
         entry = registry.get(partial.function)
         if entry is None:
             raise ValueError(f"{context}: unknown registered task")
         annotation = entry.partial_annotations.get(partial.argument)
         if annotation is None:
             raise ValueError(f"{context}: argument does not declare ValidatePartial()")
-        # Keep constraints, but discard model-only flags like Field(exclude=True).
-        annotation = FieldInfo.from_annotation(annotation).rebuild_annotation()
+        # A field in the declaring module resolves nested forward references and keeps
+        # Field metadata (including discriminators) without validating unrelated arguments.
+        model = create_model(
+            "PartialArgument",
+            __module__=entry.module_path,
+            __config__=ConfigDict(arbitrary_types_allowed=True, populate_by_name=True),
+            value=(annotation, ...),
+        )
         try:
-            TypeAdapter(annotation).validate_python(partial.value)
+            model.model_validate({"value": partial.value})
         except ValidationError as exc:
+            # Error messages, locations and custom codes can all contain submitted data.
             errors = exc.errors(include_input=False, include_url=False, include_context=False)
-            details = "; ".join(
-                f"{'.'.join(map(str, error['loc']))}: {error['msg']}".lstrip(": ")
-                for error in errors
-            )
-            raise ValueError(f"{context}: {details}") from None
+            raise InvalidPartialError(
+                partials, index, errors[0]["type"] if errors else "value_error"
+            ) from None
+        except Exception:  # noqa: BLE001  # third-party validators may raise with sensitive input
+            raise InvalidPartialError(partials, index, "value_error") from None
 
 
 def clear_registry() -> None:

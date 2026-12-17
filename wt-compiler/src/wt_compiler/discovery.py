@@ -9,6 +9,7 @@ direct Python import dependencies on task libraries.
 import asyncio
 import errno
 import importlib
+import json
 import platform as plat
 import shutil
 import subprocess
@@ -19,9 +20,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from pydantic import TypeAdapter
+from pydantic import ValidationError
 from rattler import Channel, MatchSpec, Platform, VirtualPackage, install, solve
-from wt_contracts.registry import BoundPartial, RegistryOutput
+from wt_contracts.registry import BoundPartial, PartialFailure, RegistryOutput
 
 from wt_compiler.exceptions import (
     EnvironmentCreationError,
@@ -120,6 +121,15 @@ def validate_registry_partials(executable: Path | None, partials: list[BoundPart
     """Validate literals in one batch in the environment that registered the tasks."""
     if not partials:
         return
+    # Both modes require lossless JSON literals. Pydantic's default JSON serializer
+    # would silently turn NaN and infinities into null in the isolated mode.
+    batch = []
+    for partial in partials:
+        try:
+            batch.append(json.dumps(partial.model_dump(), allow_nan=False))
+        except (TypeError, ValueError):
+            raise ValueError(f"{partial.context}: expected a finite JSON literal") from None
+
     if executable is None:
         from wt_registry.registry import validate_partials  # noqa: PLC0415  # optional hot extra
 
@@ -128,13 +138,19 @@ def validate_registry_partials(executable: Path | None, partials: list[BoundPart
 
     result = subprocess.run(  # noqa: S603  # same executable as task discovery
         [str(executable), "--validate-partials"],
-        input=TypeAdapter(list[BoundPartial]).dump_json(partials).decode(),
+        input="[" + ",".join(batch) + "]",
         capture_output=True,
         text=True,
         check=False,
     )
     if result.returncode:
-        raise ValueError(f"Registry validation failed: {result.stderr.strip()}")
+        # Never forward untrusted stderr or messages from task validators.
+        try:
+            failure = PartialFailure.model_validate_json(result.stdout)
+            message = failure.describe(partials)
+        except (ValidationError, IndexError):
+            message = "Registry validation failed for " + ", ".join(p.context for p in partials)
+        raise ValueError(message)
 
 
 async def discover_tasks_from_requirements(
