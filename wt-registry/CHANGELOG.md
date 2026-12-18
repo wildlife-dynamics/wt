@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.4.0 — 2026-12-17
+
+- Add opt-in validation of bound task arguments through ValidatePartial and the registry CLI. ([#321](https://github.com/wildlife-dynamics/wt/pull/321))
+- Preserve declared argument constraints and return safe validation diagnostics. ([#321](https://github.com/wildlife-dynamics/wt/pull/321))
+
 ## v0.3.1 — 2026-11-04
 
 - Fix: `Field(default=...)` values surfaced into a task's JSON schema are now serialised the way pydantic would serialise them, so defaults like a list of models produce valid JSON instead of live instances ([#284](https://github.com/wildlife-dynamics/wt/pull/284))

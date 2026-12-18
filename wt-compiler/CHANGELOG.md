@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.14.0 — 2026-12-17
+
+- Validate opted-in literal task arguments before generating workflow DAGs. ([#321](https://github.com/wildlife-dynamics/wt/pull/321))
+- Preserve explicit empty collections in generated asynchronous DAGs. ([#321](https://github.com/wildlife-dynamics/wt/pull/321))
+- Document supported compilation entry points and actionable registry errors. ([#321](https://github.com/wildlife-dynamics/wt/pull/321))
+
 ## v0.13.0 — 2026-12-15
 
 - Generated sequential DAGs free each task result after its last use, instead of keeping every result in memory until the run ends ([#304](https://github.com/wildlife-dynamics/wt/pull/304))
